@@ -7,7 +7,11 @@ import { serverConfig } from "../config";
 
 /** Utility condivise dalle route. Nessuna logica di prodotto qui dentro. */
 
-export const ADMIN_COOKIE = "lam_admin";
+/**
+ * Cookie della sessione di un account. Contiene un token casuale: il
+ * database ne conserva solo l'hash (vedi `service/accounts.ts`).
+ */
+export const SESSION_COOKIE = "lam_session";
 
 /**
  * L'IP non viene mai salvato in chiaro: serve solo a contare, non a
@@ -37,9 +41,10 @@ export type BodyResult<T> =
  * Il controllo e' su `Content-Length` E sui byte effettivamente letti: il
  * primo si puo' falsificare, il secondo no.
  */
-export async function readJsonBody(request: NextRequest): Promise<BodyResult<unknown>> {
-  const max = serverConfig.security.maxBodyBytes;
-
+export async function readJsonBody(
+  request: NextRequest,
+  max: number = serverConfig.security.maxBodyBytes,
+): Promise<BodyResult<unknown>> {
   const declared = Number(request.headers.get("content-length") ?? "0");
   if (Number.isFinite(declared) && declared > max) {
     return { ok: false, status: 413, message: "Messaggio troppo grande." };
@@ -63,13 +68,14 @@ export async function readJsonBody(request: NextRequest): Promise<BodyResult<unk
 }
 
 /**
- * Verifica la password admin a tempo costante.
- *
- * Usata anche dalla pagina /admin, che non ha a disposizione una `NextRequest`.
+ * Chiave di diagnostica (`ADMIN_PASSWORD`) a tempo costante. Non apre il
+ * pannello: serve solo a `/api/health` per mostrare le soglie del rate limit
+ * a chi gestisce il servizio.
  */
-export function matchesAdminPassword(password: string | undefined | null): boolean {
-  if (!password) return false;
-  return secretsMatch(password, serverConfig.security.adminPassword);
+export function hasDiagnosticsAccess(request: NextRequest): boolean {
+  const provided = request.nextUrl.searchParams.get("k") ?? request.headers.get("x-admin-token");
+  if (!provided) return false;
+  return secretsMatch(provided, serverConfig.security.adminPassword);
 }
 
 /** Confronto a tempo costante: un segreto non si verifica con `===`. */
@@ -78,14 +84,6 @@ function secretsMatch(provided: string, expected: string): boolean {
   const b = Buffer.from(expected);
   if (a.length !== b.length) return false;
   return timingSafeEqual(a, b);
-}
-
-export function isAdmin(request: NextRequest): boolean {
-  const fromCookie = request.cookies.get(ADMIN_COOKIE)?.value;
-  const fromQuery = request.nextUrl.searchParams.get("k");
-  const fromHeader = request.headers.get("x-admin-token");
-
-  return [fromCookie, fromQuery, fromHeader].some(matchesAdminPassword);
 }
 
 const NO_STORE = {

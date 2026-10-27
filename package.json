@@ -14,7 +14,8 @@
     "burst:dirty": "tsx scripts/burst-test-dirty.ts",
     "qr": "tsx scripts/generate-qr.ts",
     "sim": "tsx scripts/live-sim.ts",
-    "offline-demo": "tsx scripts/build-offline-demo.ts"
+    "offline-demo": "tsx scripts/build-offline-demo.ts",
+    "accounts": "tsx --conditions=react-server scripts/accounts.ts"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.112.4",

@@ -9,7 +9,7 @@ import { publicConfig } from "@/lib/config.public";
  *
  * Prima del click il motore del display non e' ancora montato (e non deve
  * esserlo: consumerebbe la coda dietro la schermata), quindi il numero viene
- * da `/api/health`, riletto finche' questo componente resta a schermo. Se la
+ * da `/api/display/ready`, riletto finche' questo componente resta a schermo. Se la
  * richiesta fallisce resta l'ultimo valore letto, o niente: e'
  * un'informazione in piu', non una condizione per partire.
  *
@@ -17,7 +17,7 @@ import { publicConfig } from "@/lib/config.public";
  * piano B, che non deve contenere una sola riga di codice di rete (lo
  * controlla `tests/unit/demo.test.ts`). Lo monta solo `/display`.
  */
-export function ReadyCount() {
+export function ReadyCount({ displayKey }: Readonly<{ displayKey: string }>) {
   const [ready, setReady] = useState<{ rotating: number; pending: number } | null>(null);
 
   useEffect(() => {
@@ -25,16 +25,13 @@ export function ReadyCount() {
 
     const load = async () => {
       try {
-        const response = await fetch("/api/health", {
+        const response = await fetch(`/api/display/ready?key=${displayKey}`, {
           cache: "no-store",
           signal: AbortSignal.timeout(publicConfig.display.gateRefreshMs),
         });
-        const data = (await response.json()) as {
-          rotating?: number;
-          stats?: { pending?: number };
-        };
+        const data = (await response.json()) as { rotating?: number; pending?: number };
         if (!cancelled && typeof data.rotating === "number") {
-          setReady({ rotating: data.rotating, pending: data.stats?.pending ?? 0 });
+          setReady({ rotating: data.rotating, pending: data.pending ?? 0 });
         }
       } catch {
         // Rete o server giu': si tiene l'ultimo numero, si riprova al giro dopo.
@@ -47,7 +44,7 @@ export function ReadyCount() {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, []);
+  }, [displayKey]);
 
   if (!ready) return null;
 

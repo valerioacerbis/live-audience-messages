@@ -88,7 +88,14 @@ export type DisplayAction =
   | { type: "ended"; value: boolean }
   | { type: "closingPhrase"; value: string };
 
-export function initialDisplayState(): DisplayState {
+/**
+ * `closingPhrase` e' quella dell'evento, gia' nota alla pagina: la schermata
+ * di chiusura e' giusta anche prima della prima risposta del feed (e sempre,
+ * in modalita' demo, dove il feed non c'e').
+ */
+export function initialDisplayState(
+  closingPhrase: string = publicConfig.event.closingPhrase,
+): DisplayState {
   return {
     phase: "idle",
     current: null,
@@ -102,7 +109,7 @@ export function initialDisplayState(): DisplayState {
     cursor: null,
     hydrated: false,
     ended: false,
-    closingPhrase: publicConfig.event.closingPhrase,
+    closingPhrase,
     stats: { received: 0, displayed: 0, dropped: 0 },
   };
 }
@@ -194,7 +201,7 @@ function tick(state: DisplayState, now: number): DisplayState {
       return {
         ...state,
         phase: "holding",
-        phaseEndsAt: now + holdDurationMs(state.current?.body.length ?? 0, state.queue.length),
+        phaseEndsAt: now + holdDurationMs(state.current?.body.length ?? 0),
       };
 
     case "holding": {

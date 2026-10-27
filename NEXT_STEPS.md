@@ -18,6 +18,83 @@ Questo file dice solo **cosa resta da fare e in che ordine**.
 
 ---
 
+## Multi-account — branch `feat/multi-account` (2026-10-27)
+
+La prima serata (Smooth Criminals) è andata. Il progetto ora serve **più
+account, un evento ciascuno**, su invito. Piano e decisioni in
+[PIANO_MULTI_ACCOUNT.md](PIANO_MULTI_ACCOUNT.md); come funziona nel
+[README](README.md#account-ed-eventi).
+
+**Fatto e verificato** (160 test, typecheck, `next build`; flusso completo via
+HTTP con due account sul driver `memory`): invito monouso, registrazione,
+login/logout, "Crea il tuo QR", testi personalizzabili con fallback campo per
+campo, pagina pubblica `/e/<slug>` in ISR, `/display/<chiave>` e
+`/qr/<chiave>`, QR scaricabile, frasi pronte per evento, isolamento tra
+eventi (moderazione, chiusura, telemetria `seen`, feed). Chiuso anche D2.
+
+**Non ancora verificato:**
+
+- `/admin/settings` (link, QR, form dei testi) **mai visto a schermo**: solo
+  HTML via curl. Da guardare su un telefono vero.
+- Driver **Supabase** mai provato con il nuovo codice: le query nuove
+  (`getSessionUser` con join `users!inner`, il riconoscimento del vincolo
+  `events_owner_uniq` in `createEvent`, la RPC `redeem_invite`) sono il primo
+  sospetto se qualcosa non va.
+- Il blocco F (latenza sotto carico) resta aperto, e con più eventi nella
+  stessa sera il carico si somma.
+
+**Per andare in produzione, in quest'ordine:**
+
+1. SQL Editor di Supabase → [`0004_accounts.sql`](supabase/migrations/0004_accounts.sql),
+   poi [`0005_roles.sql`](supabase/migrations/0005_roles.sql).
+   Sono additive: il codice attuale in produzione continua a funzionare con le
+   colonne nuove. Al contrario no: il codice nuovo senza le migration si rompe.
+2. Su Vercel: togliere `NEXT_PUBLIC_EVENT_SLUG` (non letta più),
+   rigenerare `ADMIN_PASSWORD` (ora è solo la chiave di `/api/health?k=`).
+3. Deploy del branch.
+4. Con `.env.local` puntato a Supabase: `npm run accounts -- invite --url https://<dominio>`,
+   registrarsi, nominarsi admin (`npm run accounts -- make-admin --user <nome>`;
+   da lì gli inviti si generano da /admin/accounts), e se serve riprendere l'evento Smooth Criminals
+   `npm run accounts -- assign-event --slug default --user <nome>` (la
+   migration gli ha già copiato i vecchi testi).
+5. Il vecchio QR stampato punta a `/`, che ora rimanda al login: è voluto,
+   l'evento è finito.
+
+**Menu che si spiega da solo (2026-10-27):** ogni voce di `/admin/menu` ha
+un'anteprima (il QR vero, i conteggi veri di Revisione, le schede delle
+Impostazioni, gli account per l'admin), "Cosa trovi" e "Quando ti serve".
+
+**Impostazioni in tre schede (2026-10-27):** Testi, Moderazione,
+Emergenza. Nei Testi un riquadro per schermata (pagina del pubblico,
+conferma, schermata del QR, frase finale, frasi pronte), ognuno con "dove si
+vede" e un'anteprima dal vivo; un solo salvataggio, frase finale compresa
+(`set-texts` ora accetta `closingPhrase`, tutto o niente). Link e QR e
+"Esci" stanno solo nel Menu.
+
+**Moderazione senza distrazioni (2026-10-27):** in `/admin` restano solo la
+coda e un pulsante "Menu". Link e QR, Revisione, Impostazioni, Account ed
+Esci stanno in `/admin/menu`. Menu e "Link e QR" mandano anche loro il
+segnale di presenza (`OperatorHeartbeat`): aprire il menu non fa risultare
+il moderatore assente. Verificato sul driver `memory`.
+
+**Ruoli (2026-10-27):** `admin` e `organizer` (migration `0005`). L'admin ha
+/admin/accounts: inviti, elenco account con il loro evento, password
+temporanea, sospensione (non di se stesso). Verificato con 4 test e via
+HTTP: un organizer riceve 403 dall'API e 404 dalla pagina.
+
+**Tempi del display senza riferimento al brano (2026-10-27):** tolte
+l'accelerazione con la coda lunga (`BURST_*`, `HOLD_BURST_MIN_MS`) e il
+semaforo a quattro colori della moderazione, entrambi tarati sugli 8:25 di
+Man in the Mirror. Ogni frase resta a schermo il suo tempo di lettura; la
+moderazione mostra ogni quanto torna la stessa frase e avvisa solo sotto
+`NEXT_PUBLIC_LOW_ROTATION_THRESHOLD`. Le note sulla "canzone lunga" più in
+basso in questo file sono storiche.
+
+**Lint:** l'unico errore rimasto (`set-state-in-effect` in
+`useReviewSnapshot.ts`) c'era già su `main`, non viene da questo lavoro.
+
+---
+
 ## Dove siamo
 
 **STEP 1 completo, Supabase collegato e app già in deploy di produzione su
@@ -286,10 +363,8 @@ script `generate-qr.ts` e dalla riga del RUNBOOK in README. La protezione
 contro lo spam da fuori resta solo Turnstile (spento di default, si accende
 da env in 30 secondi).
 
-**D2. La pagina audience ignora `?e=` (slug evento).**
-`/qr` genera l'URL con `?e=<slug>` quando lo slug non è `default`, ma
-[`src/app/page.tsx`](src/app/page.tsx) usa sempre `publicConfig.event.slug`.
-Irrilevante con un evento solo; da sistemare insieme al multi-event.
+**D2. ~~La pagina audience ignora `?e=` (slug evento).~~ — ✅ chiuso con il
+multi-account:** l'evento sta nel percorso, `/e/<slug>`.
 
 **D3. Nessun test end-to-end.**
 Il piano iniziale ne prevedeva uno con Playwright (telefono → display). Tutto è

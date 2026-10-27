@@ -3,7 +3,6 @@
 import Link from "next/link";
 import { useState } from "react";
 
-import { publicConfig } from "@/lib/config.public";
 import type { ModerationMessage } from "@/lib/domain/types";
 import { useReviewSnapshot } from "./useReviewSnapshot";
 
@@ -48,7 +47,7 @@ export function ReviewConsole() {
     try {
       await call("/api/admin/moderate", {
         method: "POST",
-        body: JSON.stringify({ eventSlug: publicConfig.event.slug, id: message.id, action }),
+        body: JSON.stringify({ id: message.id, action }),
       });
       setSnapshot((prev) => {
         if (!prev) return prev;
@@ -143,8 +142,8 @@ export function ReviewConsole() {
             Cosa è a schermo e cosa è bloccato: rimuovi un messaggio approvato per errore, o manda a
             schermo uno bloccato per errore.
           </p>
-          <Link href="/admin" className="shrink-0 pl-3 text-ink-faint underline underline-offset-2">
-            Moderazione
+          <Link href="/admin/menu" className="shrink-0 pl-3 text-ink-faint underline underline-offset-2">
+            &larr; Menu
           </Link>
         </div>
       </header>

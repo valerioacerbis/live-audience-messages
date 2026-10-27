@@ -6,6 +6,8 @@ import type {
   MessageStatus,
   ModerationMode,
   RejectReason,
+  UserRecord,
+  UserRole,
 } from "../domain/types";
 
 /**
@@ -41,10 +43,60 @@ export interface RateLimitQuery {
 
 export type ModerationAction = "approve" | "reject" | "remove";
 
+export interface NewEvent {
+  slug: string;
+  name: string;
+  ownerId: string;
+  displayKey: string;
+  moderationMode: ModerationMode;
+}
+
+export type CreateEventResult =
+  | { ok: true; event: EventRecord }
+  /** L'account ha gia' un evento (doppio tap), o lo slug casuale era preso. */
+  | { ok: false; reason: "owner_has_event" | "slug_taken" };
+
+export type RedeemInviteResult =
+  | { ok: true; user: UserRecord }
+  | { ok: false; reason: "invalid_invite" | "username_taken" };
+
 export interface Repository {
+  /** Una query vera e leggerissima: per `/api/health` e il cron di warm-up. */
+  ping(): Promise<void>;
+
+  /* --- account --- */
+  getUserByUsername(username: string): Promise<UserRecord | null>;
+  /** Consuma l'invito e crea l'account insieme, o nessuno dei due. */
+  redeemInvite(args: {
+    codeHash: string;
+    username: string;
+    passwordHash: string;
+  }): Promise<RedeemInviteResult>;
+  createInvite(codeHash: string): Promise<void>;
+  setPasswordHash(userId: string, passwordHash: string): Promise<void>;
+  setUserRole(userId: string, role: UserRole): Promise<void>;
+  getUserById(userId: string): Promise<UserRecord | null>;
+  /** Tutti gli account, con il nome e lo slug del loro evento se ne hanno uno. */
+  listUsers(): Promise<Array<{ user: UserRecord; event: { name: string; slug: string } | null }>>;
+  /** `null` riattiva l'account. */
+  setUserDisabled(userId: string, at: string | null): Promise<void>;
+
+  /* --- sessioni --- */
+  createSession(args: { tokenHash: string; userId: string; expiresAt: string }): Promise<void>;
+  /** L'utente della sessione, solo se non scaduta e l'account non e' sospeso. */
+  getSessionUser(tokenHash: string, now: string): Promise<UserRecord | null>;
+  deleteSession(tokenHash: string): Promise<void>;
+  deleteUserSessions(userId: string): Promise<void>;
+
   /* --- eventi --- */
+  /** Per slug pubblico: e' cosi' che il form del pubblico trova il suo evento. */
   getEvent(slug: string): Promise<EventRecord | null>;
-  ensureEvent(slug: string, name: string, mode: ModerationMode): Promise<EventRecord>;
+  getEventByDisplayKey(displayKey: string): Promise<EventRecord | null>;
+  getEventByOwner(ownerId: string): Promise<EventRecord | null>;
+  createEvent(input: NewEvent): Promise<CreateEventResult>;
+  setEventOwner(eventId: string, ownerId: string): Promise<void>;
+  /** Nome e testi pubblici, salvati insieme dal form di /admin/settings. */
+  setEventTexts(eventId: string, args: { name: string; copy: unknown }): Promise<void>;
   setModerationMode(eventId: string, mode: ModerationMode): Promise<void>;
   /** `null` riporta la frase di chiusura al default applicativo. */
   setClosingPhrase(eventId: string, phrase: string | null): Promise<void>;
@@ -87,7 +139,12 @@ export interface Repository {
   /** Corpi gia' usati per una fonte, per non ripescare la stessa frase due volte. */
   listBodiesBySource(eventId: string, source: MessageSource): Promise<string[]>;
 
+  /**
+   * Solo dentro `eventId`: l'id del messaggio arriva dal browser, e senza
+   * questo vincolo un account potrebbe moderare i messaggi di un altro.
+   */
   moderate(args: {
+    eventId: string;
     id: string;
     action: ModerationAction;
     by: string;
@@ -95,7 +152,7 @@ export interface Repository {
     releasedAt: string | null;
   }): Promise<MessageRecord | null>;
 
-  markDisplayed(ids: readonly string[], at: string): Promise<void>;
+  markDisplayed(eventId: string, ids: readonly string[], at: string): Promise<void>;
 
   countRecent(query: RateLimitQuery): Promise<number>;
 

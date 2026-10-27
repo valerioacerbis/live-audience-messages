@@ -32,9 +32,29 @@ export const serverConfig = {
   security: {
     /** Salt per l'hash degli IP. Mai loggare o salvare l'IP in chiaro. */
     ipHashSalt: process.env.IP_HASH_SALT || "dev-salt-change-me",
+    /**
+     * Non e' piu' la password del pannello (ogni account ha la sua): resta
+     * solo come chiave di diagnostica per `/api/health?k=...`.
+     */
     adminPassword: process.env.ADMIN_PASSWORD || "dev-admin-password",
     /** Corpo della richiesta oltre il quale si rifiuta subito, senza parsing. */
     maxBodyBytes: int(process.env.MAX_BODY_BYTES, 2048),
+    /**
+     * Lo stesso tetto per il pannello, che pero' salva tutti i testi
+     * dell'evento in una volta, frasi pre-scritte comprese (fino a 200).
+     * Solo account autenticati arrivano a leggerlo.
+     */
+    maxAdminBodyBytes: int(process.env.MAX_ADMIN_BODY_BYTES, 65_536),
+  },
+
+  accounts: {
+    /**
+     * Durata della sessione. Lunga apposta: chi modera entra nel pomeriggio
+     * per il soundcheck e non deve trovarsi fuori a meta' serata, al buio,
+     * a ridigitare una password dal telefono.
+     */
+    sessionTtlMs: int(process.env.SESSION_TTL_HOURS, 168) * 60 * 60 * 1000,
+    passwordMinLength: int(process.env.PASSWORD_MIN_LENGTH, 10),
   },
 
   rateLimit: {

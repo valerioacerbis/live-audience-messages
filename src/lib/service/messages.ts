@@ -3,6 +3,7 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 
 import { serverConfig } from "../config";
+import { resolveEventCopy, type EventCopy } from "../domain/eventCopy";
 import { getRepository } from "../db";
 import type { Repository } from "../db/types";
 import { makeEvent } from "../domain/events";
@@ -33,9 +34,27 @@ export interface CreateResult {
   publish?: { slug: string; type: "message.created" };
 }
 
-export async function resolveEvent(slug: string): Promise<EventRecord> {
-  const repo = getRepository();
-  return repo.ensureEvent(slug, serverConfig.event.name, "assisted");
+/**
+ * Evento dal suo slug pubblico. Non lo crea mai: con lo slug che arriva
+ * dall'URL, chiunque potrebbe riempire il database di eventi inventati.
+ */
+export async function findEventBySlug(slug: string): Promise<EventRecord | null> {
+  return getRepository().getEvent(slug);
+}
+
+/** Evento dalla chiave segreta di /display e /qr. */
+export async function findEventByDisplayKey(key: string): Promise<EventRecord | null> {
+  return getRepository().getEventByDisplayKey(key);
+}
+
+/** Testi pubblici dell'evento, gia' risolti ai default dove serve. */
+export function eventCopy(event: EventRecord): EventCopy {
+  return resolveEventCopy(event.copy, serverConfig.limits);
+}
+
+/** Frase di chiusura effettiva: quella dell'evento o il default applicativo. */
+export function closingPhraseOf(event: EventRecord): string {
+  return event.closingPhrase ?? serverConfig.event.closingPhrase;
 }
 
 /**
@@ -72,7 +91,10 @@ export async function createMessage(
   }
 
   const repo = getRepository();
-  const event = await resolveEvent(input.eventSlug);
+  const event = await findEventBySlug(input.eventSlug);
+  if (!event) {
+    return { status: 404, body: { ok: false, message: "Questo evento non esiste piu'." } };
+  }
 
   if (event.status === "ended") {
     return { status: 403, body: { ok: false, message: "L'evento e' terminato. Grazie!" } };
@@ -159,13 +181,11 @@ export interface FeedResult {
  * prima. Qui dentro gira anche lo sweeper del dead-man switch, perche' questa
  * chiamata avviene comunque ogni pochi secondi e ci risparmia un cron.
  */
-export async function getFeed(args: {
-  eventSlug: string;
-  since: string | null;
-  limit: number;
-}): Promise<FeedResult> {
+export async function getFeed(
+  event: EventRecord,
+  args: { since: string | null; limit: number },
+): Promise<FeedResult> {
   const repo: Repository = getRepository();
-  const event = await resolveEvent(args.eventSlug);
   const now = new Date();
 
   const released = await repo.releaseAbandoned({
@@ -193,7 +213,7 @@ export async function getFeed(args: {
     serverTime: now.toISOString(),
     cursor: messages.at(-1)?.releasedAt ?? args.since,
     ended: event.status === "ended",
-    closingPhrase: event.closingPhrase ?? serverConfig.event.closingPhrase,
+    closingPhrase: closingPhraseOf(event),
   };
 }
 

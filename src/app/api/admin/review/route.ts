@@ -1,7 +1,7 @@
 import type { NextRequest } from "next/server";
 
-import { publicConfig } from "@/lib/config.public";
-import { isAdmin, jsonError, jsonOk } from "@/lib/http/request";
+import { requireEvent } from "@/lib/http/account";
+import { jsonError, jsonOk } from "@/lib/http/request";
 import { getReviewSnapshot } from "@/lib/service/admin";
 
 /**
@@ -10,12 +10,10 @@ import { getReviewSnapshot } from "@/lib/service/admin";
  * `/api/admin/queue`).
  */
 export async function GET(request: NextRequest): Promise<Response> {
-  if (!isAdmin(request)) return jsonError(401, "Non autorizzato.");
-
-  const slug = request.nextUrl.searchParams.get("eventSlug") ?? publicConfig.event.slug;
-
   try {
-    return jsonOk({ ok: true, ...(await getReviewSnapshot(slug)) });
+    const auth = await requireEvent(request);
+    if ("response" in auth) return auth.response;
+    return jsonOk({ ok: true, ...(await getReviewSnapshot(auth.event)) });
   } catch (error) {
     console.error("[api/admin/review]", error);
     return jsonError(500, "Revisione non disponibile.");

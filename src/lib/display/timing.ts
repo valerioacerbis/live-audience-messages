@@ -7,38 +7,37 @@ function clamp(value: number, min: number, max: number): number {
 }
 
 /**
- * Quanto resta a schermo un messaggio.
+ * Quanto resta a schermo un messaggio, ingresso e uscita esclusi.
  *
- * Due forze opposte:
- * - un messaggio lungo va letto, quindi resta di piu';
- * - una coda che si allunga significa che il display sta andando indietro
- *   rispetto al pubblico, e mostrare alle 23:10 un messaggio delle 22:40 e'
- *   peggio che mostrarlo per meno tempo.
- *
- * Quindi il tempo di lettura viene compresso man mano che la coda cresce, in
- * modo continuo: nessuno scatto percepibile a schermo. Ma solo fino a
- * `holdBurstMinMs`, non fino al minimo assoluto: l'accelerazione e' un
- * ritocco, non una corsa, e una frase gia' breve non viene mai accorciata.
- * Entrata e uscita (enterMs/exitMs) non cambiano mai.
+ * Solo il tempo per leggerlo con calma da lontano, dopo che le lettere sono
+ * entrate: una base fissa piu' un tanto per carattere, tra un minimo e un
+ * massimo. Non dipende da quanti messaggi aspettano in coda ne' dalla durata
+ * del brano: un tempo che si accorcia quando arrivano tanti messaggi rende
+ * illeggibili proprio i momenti piu' partecipati, e ogni spettacolo ha la sua
+ * durata. Se arrivano piu' messaggi di quanti ne passino, escono in ordine
+ * dopo, e lo schermo resta acceso.
  */
-export function holdDurationMs(bodyLength: number, queueDepth: number): number {
-  const readingTime = clamp(
+export function holdDurationMs(bodyLength: number): number {
+  return clamp(
     display.holdBaseMs + bodyLength * display.holdPerCharMs,
     display.holdMinMs,
     display.holdMaxMs,
   );
-  const floor = Math.min(readingTime, Math.max(display.holdMinMs, display.holdBurstMinMs));
-
-  const span = Math.max(1, display.burstSaturation - display.burstThreshold);
-  const pressure = clamp((queueDepth - display.burstThreshold) / span, 0, 1);
-
-  return Math.round(readingTime + (floor - readingTime) * pressure);
 }
 
-/** Stima di quanto ci vuole a smaltire la coda: la mostro all'operatore. */
-export function estimatedDrainMs(queueDepth: number, avgBodyLength = 80): number {
-  if (queueDepth === 0) return 0;
-  const perMessage =
-    display.enterMs + holdDurationMs(avgBodyLength, queueDepth) + display.exitMs;
-  return perMessage * queueDepth;
+/** Un passaggio completo a schermo: ingresso, lettura, uscita. */
+export function cycleDurationMs(bodyLength: number): number {
+  return display.enterMs + holdDurationMs(bodyLength) + display.exitMs;
+}
+
+/**
+ * Quanto dura un giro completo della rotazione, cioe' ogni quanto torna a
+ * schermo la stessa frase. E' una stima su frasi di lunghezza tipica: serve
+ * a chi modera per confrontarla con il proprio brano, qualunque sia.
+ */
+export function rotationLoopMs(
+  rotating: number,
+  typicalLength: number = display.typicalMessageLength,
+): number {
+  return rotating * cycleDurationMs(typicalLength);
 }

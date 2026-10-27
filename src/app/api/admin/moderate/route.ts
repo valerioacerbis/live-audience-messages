@@ -1,19 +1,16 @@
 import type { NextRequest } from "next/server";
 import { z } from "zod";
 
-import { publicConfig } from "@/lib/config.public";
-import { isAdmin, jsonError, jsonOk, readJsonBody } from "@/lib/http/request";
+import { requireEvent } from "@/lib/http/account";
+import { jsonError, jsonOk, readJsonBody } from "@/lib/http/request";
 import { moderateMessage } from "@/lib/service/admin";
 
 const schema = z.object({
-  eventSlug: z.string().default(publicConfig.event.slug),
   id: z.uuid(),
   action: z.enum(["approve", "reject", "remove"]),
 });
 
 export async function POST(request: NextRequest): Promise<Response> {
-  if (!isAdmin(request)) return jsonError(401, "Non autorizzato.");
-
   const body = await readJsonBody(request);
   if (!body.ok) return jsonError(body.status, body.message);
 
@@ -21,7 +18,12 @@ export async function POST(request: NextRequest): Promise<Response> {
   if (!parsed.success) return jsonError(400, "Richiesta non valida.");
 
   try {
-    const result = await moderateMessage(parsed.data.eventSlug, parsed.data.id, parsed.data.action);
+    const auth = await requireEvent(request);
+    if ("response" in auth) return auth.response;
+
+    // Un id di un altro evento risponde come un id inesistente: non si
+    // conferma nemmeno che esista.
+    const result = await moderateMessage(auth.event, parsed.data.id, parsed.data.action);
     if (!result.ok) return jsonError(404, "Messaggio non trovato.");
     return jsonOk({ ok: true });
   } catch (error) {

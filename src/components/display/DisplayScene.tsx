@@ -26,10 +26,13 @@ import { StandbyScreen } from "./StandbyScreen";
 export function DisplayScene({
   state,
   status,
+  eventName,
   rendererName,
 }: {
   state: DisplayState;
   status: DotStatus;
+  /** Sullo schermo d'attesa, prima che arrivi il primo messaggio. */
+  eventName: string;
   rendererName?: string;
 }) {
   useWakeLock();
@@ -63,7 +66,7 @@ export function DisplayScene({
               }}
             />
           ) : (
-            <StandbyScreen />
+            <StandbyScreen eventName={eventName} />
           )}
         </div>
 

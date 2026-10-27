@@ -20,10 +20,11 @@ export type RealtimeDriver = "polling" | "supabase";
 
 export const publicConfig = {
   event: {
-    slug: process.env.NEXT_PUBLIC_EVENT_SLUG || "default",
-    name: "Live",
-    /** Frase dell'animazione di chiusura, mostrata dopo il pulsante in /admin. */
-    closingPhrase: process.env.NEXT_PUBLIC_CLOSING_PHRASE || "Make that change",
+    /**
+     * Frase dell'animazione di chiusura quando l'evento non ne ha una sua.
+     * Ogni account la cambia da /admin/settings: questa e' solo il default.
+     */
+    closingPhrase: process.env.NEXT_PUBLIC_CLOSING_PHRASE || "Grazie a tutti",
   },
 
   limits: {
@@ -65,25 +66,21 @@ export const publicConfig = {
   display: {
     enterMs: int(process.env.NEXT_PUBLIC_DISPLAY_ENTER_MS, 500),
     exitMs: int(process.env.NEXT_PUBLIC_DISPLAY_EXIT_MS, 400),
-    /** hold = base + perChar * caratteri, poi clampato tra min e max. */
+    /**
+     * Tempo a schermo = base + perChar * caratteri, tra min e max (vedi
+     * `holdDurationMs`). Tarati sulla lettura da lontano, non su un brano:
+     * una frase di 60 caratteri resta ~8s, una di 80 ~9s, il tempo di
+     * leggerla due volte dopo che le lettere sono entrate.
+     */
     holdBaseMs: int(process.env.NEXT_PUBLIC_DISPLAY_HOLD_BASE_MS, 4500),
     holdPerCharMs: int(process.env.NEXT_PUBLIC_DISPLAY_HOLD_PER_CHAR_MS, 60),
     holdMinMs: int(process.env.NEXT_PUBLIC_DISPLAY_HOLD_MIN_MS, 5000),
     holdMaxMs: int(process.env.NEXT_PUBLIC_DISPLAY_HOLD_MAX_MS, 14000),
-    /** Oltre questa profondita' di coda si comincia ad accelerare. */
-    burstThreshold: int(process.env.NEXT_PUBLIC_DISPLAY_BURST_THRESHOLD, 8),
     /**
-     * Coda satura: hold al minimo dell'accelerazione. Larga apposta: lo
-     * schermo resta acceso anche dopo il concerto, quindi la coda non va
-     * smaltita in fretta, e una rampa lunga non si nota a schermo.
+     * Lunghezza tipica di un messaggio, in caratteri: solo per le stime
+     * mostrate in moderazione (quanto dura un giro della rotazione).
      */
-    burstSaturation: int(process.env.NEXT_PUBLIC_DISPLAY_BURST_SATURATION, 60),
-    /**
-     * Fin dove l'accelerazione accorcia una frase: piu' alto di holdMinMs,
-     * cosi' anche con 200 frasi in coda una frase tipica (~8s) perde al
-     * massimo un quinto del tempo. Le frasi gia' piu' brevi non si toccano.
-     */
-    holdBurstMinMs: int(process.env.NEXT_PUBLIC_DISPLAY_HOLD_BURST_MIN_MS, 6500),
+    typicalMessageLength: int(process.env.NEXT_PUBLIC_DISPLAY_TYPICAL_LENGTH, 60),
     /** Tetto di sicurezza della coda in memoria. */
     maxQueueLength: int(process.env.NEXT_PUBLIC_DISPLAY_MAX_QUEUE, 500),
     /**
@@ -107,30 +104,12 @@ export const publicConfig = {
   },
 
   moderation: {
-    /** Sotto questa soglia l'admin avvisa che la rotazione e' scarna. */
+    /**
+     * Sotto questa soglia la moderazione avvisa che le frasi si ripetono di
+     * continuo (con 8 frasi tipiche la stessa torna dopo poco piu' di un
+     * minuto) e propone le frasi pronte. Vale per qualunque spettacolo.
+     */
     lowRotationThreshold: int(process.env.NEXT_PUBLIC_LOW_ROTATION_THRESHOLD, 8),
-    /**
-     * Da questa soglia in su la rotazione e' abbondante: semaforo verde.
-     * Calcolata sugli 8:25 (505s) della canzone e sui tempi reali del
-     * display (enter + hold + exit in questo stesso file): una frase di
-     * lunghezza tipica (~60 caratteri) occupa ~9s di ciclo, quindi ~57
-     * frasi coprono la canzone senza ripetersi. 60 con un po' di margine.
-     */
-    comfortableRotationThreshold: int(
-      process.env.NEXT_PUBLIC_COMFORTABLE_ROTATION_THRESHOLD,
-      60,
-    ),
-    /**
-     * Da questa soglia in su ci sono piu' frasi di quante ne entrino nella
-     * canzone: semaforo blu. Con frasi tipiche (~60 caratteri) e la coda
-     * accelerata fino a holdBurstMinMs (6,5s + enter + exit = 7,4s) in 505s
-     * ne passano ~68. Le altre restano in coda in ordine di arrivo e vanno a
-     * schermo dopo la canzone: lo schermo resta acceso.
-     */
-    overflowRotationThreshold: int(
-      process.env.NEXT_PUBLIC_OVERFLOW_ROTATION_THRESHOLD,
-      70,
-    ),
   },
 
   turnstile: {

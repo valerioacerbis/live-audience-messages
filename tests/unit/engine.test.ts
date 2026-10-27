@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { publicConfig } from "@/lib/config.public";
 import { displayReducer, initialDisplayState, type DisplayState } from "@/lib/display/engine";
-import { holdDurationMs } from "@/lib/display/timing";
+import { cycleDurationMs, holdDurationMs, rotationLoopMs } from "@/lib/display/timing";
 import type { PublicMessage } from "@/lib/domain/types";
 
 const T0 = 1_000_000;
@@ -85,7 +85,7 @@ describe("ciclo di visualizzazione", () => {
     state = run(state, T0, T0 + publicConfig.display.enterMs);
     expect(state.phase).toBe("holding");
 
-    const hold = holdDurationMs(state.current?.body.length ?? 0, state.queue.length);
+    const hold = holdDurationMs(state.current?.body.length ?? 0);
     state = run(state, T0, T0 + publicConfig.display.enterMs + hold + 10);
     expect(state.phase).toBe("exiting");
 
@@ -115,32 +115,28 @@ describe("ciclo di visualizzazione", () => {
 });
 
 describe("gestione dei burst", () => {
-  it("accorcia il tempo a schermo quando la coda cresce", () => {
-    const calm = holdDurationMs(80, 0);
-    const busy = holdDurationMs(80, publicConfig.display.burstSaturation);
-    expect(busy).toBeLessThan(calm);
-    expect(busy).toBe(publicConfig.display.holdBurstMinMs);
+  it("il tempo a schermo cresce con la lunghezza, tra il minimo e il massimo", () => {
+    const { holdMinMs, holdMaxMs } = publicConfig.display;
+    expect(holdDurationMs(0)).toBe(holdMinMs);
+    expect(holdDurationMs(80)).toBeGreaterThan(holdDurationMs(20));
+    expect(holdDurationMs(10_000)).toBe(holdMaxMs);
   });
 
-  it("non accorcia mai una frase gia' piu' breve del minimo di accelerazione", () => {
-    const calm = holdDurationMs(5, 0);
-    expect(calm).toBeLessThan(publicConfig.display.holdBurstMinMs);
-    expect(holdDurationMs(5, 10_000)).toBe(calm);
+  it("una coda lunga non accorcia nessuna frase: ognuna resta leggibile", () => {
+    // 50 frasi della stessa lunghezza arrivate insieme: la prima e l'ultima
+    // restano a schermo lo stesso tempo, quello di lettura.
+    const burst = Array.from({ length: 50 }, (_, i) => msg(`b${i}`, i * 100));
+    let state = ingest(initialDisplayState(), burst, T0);
+    const expected = holdDurationMs(state.current!.body.length);
+    state = run(state, T0, T0 + publicConfig.display.enterMs + 10);
+    expect(state.phase).toBe("holding");
+    expect(state.phaseEndsAt - (T0 + publicConfig.display.enterMs)).toBeLessThanOrEqual(expected + 50);
+    expect(state.phaseEndsAt - (T0 + publicConfig.display.enterMs)).toBeGreaterThanOrEqual(expected - 50);
   });
 
-  it("accelera in modo graduale, non a scatti", () => {
-    const { burstThreshold, burstSaturation } = publicConfig.display;
-    let previous = holdDurationMs(60, burstThreshold);
-    for (let depth = burstThreshold + 1; depth <= burstSaturation; depth++) {
-      const current = holdDurationMs(60, depth);
-      expect(previous - current).toBeLessThanOrEqual(100);
-      previous = current;
-    }
-  });
-
-  it("non scende mai sotto il minimo leggibile", () => {
-    const extreme = holdDurationMs(280, 10_000);
-    expect(extreme).toBeGreaterThanOrEqual(publicConfig.display.holdMinMs);
+  it("un giro della rotazione dura quanto la somma dei passaggi", () => {
+    expect(rotationLoopMs(0)).toBe(0);
+    expect(rotationLoopMs(10, 60)).toBe(10 * cycleDurationMs(60));
   });
 
   it("smaltisce 50 messaggi in pochi minuti senza perderne nessuno", () => {

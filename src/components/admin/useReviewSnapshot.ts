@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useState } from "react";
 
-import { publicConfig } from "@/lib/config.public";
 import type { ModerationMessage } from "@/lib/domain/types";
 
 /**
@@ -27,15 +26,17 @@ export function useReviewSnapshot() {
       headers: { "Content-Type": "application/json", ...init?.headers },
       cache: "no-store",
     });
+    if (response.status === 401) {
+      window.location.replace("/admin/login");
+      throw new Error("HTTP 401");
+    }
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     return response.json();
   }, []);
 
   const refresh = useCallback(async () => {
     try {
-      const data = (await call(
-        `/api/admin/review?eventSlug=${publicConfig.event.slug}`,
-      )) as ReviewSnapshot;
+      const data = (await call("/api/admin/review")) as ReviewSnapshot;
       setSnapshot(data);
       setError(null);
     } catch {

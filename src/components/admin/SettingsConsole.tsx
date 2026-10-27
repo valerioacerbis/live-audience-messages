@@ -3,52 +3,117 @@
 import Link from "next/link";
 import { useState } from "react";
 
-import { publicConfig } from "@/lib/config.public";
-import { countGraphemes } from "@/lib/domain/sanitize";
+import type { EventCopy } from "@/lib/domain/eventCopy";
 import type { ModerationMode } from "@/lib/domain/types";
+import { TextsForm } from "./TextsForm";
 import { useAdminSnapshot } from "./useAdminSnapshot";
 
 /**
- * Impostazioni: tutto cio' che si tocca poche volte per serata — modalita' di
- * moderazione, reset di prova, svuotamento dello schermo — separato dalla
- * console principale apposta perche' non deve distrarre chi sta approvando
- * messaggi per due ore di fila.
+ * Impostazioni, in tre schede: i testi che vede il pubblico, come funziona
+ * la moderazione, e le azioni d'emergenza. Separate dalla console
+ * principale apposta: non devono distrarre chi sta approvando messaggi per
+ * due ore di fila.
+ *
+ * Le schede nascoste restano montate: passare da "Testi" a "Moderazione" e
+ * tornare non deve far perdere quello che si stava scrivendo.
+ *
+ * Testi e frase finale arrivano dalla pagina (Server Component), non dal
+ * polling: cambiano solo quando li cambia chi e' qui, e il form non deve
+ * vedersi riscrivere i campi da un poll mentre si digita. Il polling resta
+ * per la modalita' e, soprattutto, come segnale di presenza dell'operatore.
  */
+
+type Tab = "texts" | "moderation" | "emergency";
+
+const TABS: { id: Tab; label: string }[] = [
+  { id: "texts", label: "Testi" },
+  { id: "moderation", label: "Moderazione" },
+  { id: "emergency", label: "Emergenza" },
+];
 
 const MODE_LABELS: Record<ModerationMode, { title: string; hint: string }> = {
   manual: {
     title: "Manuale",
-    hint: "Approvi sempre tu, messaggio per messaggio. Se chiudi questa pagina (o perdi la connessione), la coda si ferma e aspetta il tuo ritorno.",
+    hint: "Approvi sempre tu, messaggio per messaggio. Se chiudi la moderazione (o perdi la connessione), la coda si ferma e aspetta il tuo ritorno.",
   },
   assisted: {
     title: "Assistita",
-    hint: "I messaggi puliti aspettano un attimo un tuo tap: se non arriva, passano da soli lo stesso, che questa pagina sia aperta o no. I dubbi restano in coda ad aspettarti.",
+    hint: "Consigliata. I messaggi puliti aspettano un attimo un tuo tap: se non arriva, passano da soli. Quelli dubbi restano in coda ad aspettarti.",
   },
   auto: {
     title: "Automatica",
-    hint: "Decide sempre il filtro, che tu ci sia o no. I messaggi dubbi restano comunque in coda ad aspettarti.",
+    hint: "Decide il filtro, che tu ci sia o no. Quelli dubbi restano comunque in coda ad aspettarti.",
   },
 };
 
-export function SettingsConsole() {
+export function SettingsConsole({
+  name,
+  copy,
+  closingPhrase,
+}: Readonly<{
+  name: string;
+  copy: EventCopy;
+  closingPhrase: string;
+}>) {
+  const [tab, setTab] = useState<Tab>("texts");
+
+  return (
+    <div className="flex flex-col gap-5">
+      <header className="space-y-4">
+        <div className="flex items-baseline justify-between">
+          <h1 className="text-xl font-semibold">Impostazioni</h1>
+          <Link href="/admin/menu" className="text-xs text-ink-faint underline underline-offset-2">
+            &larr; Menu
+          </Link>
+        </div>
+
+        <div role="tablist" className="grid grid-cols-3 gap-1 rounded-xl bg-surface-raised p-1">
+          {TABS.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              role="tab"
+              aria-selected={tab === item.id}
+              onClick={() => setTab(item.id)}
+              className={`rounded-lg py-2.5 text-sm font-medium transition ${
+                tab === item.id ? "bg-ink text-black" : "text-ink-dim active:bg-line"
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+      </header>
+
+      <div role="tabpanel" hidden={tab !== "texts"} className="space-y-4">
+        <Intro>
+          Tutto quello che il pubblico legge, schermata per schermata. Ogni riquadro mostra
+          un&apos;anteprima che cambia mentre scrivi.
+        </Intro>
+        <TextsForm initialName={name} initialCopy={copy} initialClosingPhrase={closingPhrase} />
+      </div>
+
+      <LiveSettings tab={tab} />
+    </div>
+  );
+}
+
+function Intro({ children }: Readonly<{ children: React.ReactNode }>) {
+  return <p className="px-1 text-sm leading-relaxed text-ink-dim">{children}</p>;
+}
+
+/** Le due schede che leggono e cambiano lo stato vivo dell'evento. */
+function LiveSettings({ tab }: Readonly<{ tab: Tab }>) {
   const { snapshot, error, call, refresh } = useAdminSnapshot();
-  /** Panic e reset chiedono due tap: un tocco per sbaglio non e' recuperabile. */
+  /** Svuota e Elimina chiedono due tap: un tocco per sbaglio non e' recuperabile. */
   const [armedPanic, setArmedPanic] = useState(false);
   const [armedPurge, setArmedPurge] = useState(false);
-  /**
-   * `null` finche' non si tocca il campo: l'input mostra il valore che arriva
-   * dal poll. Appena si scrive, il poll successivo non deve piu' sovrascrivere
-   * quello che si sta digitando, quindi si passa a mostrare solo il draft
-   * locale finche' non si salva (o non si ricarica la pagina).
-   */
-  const [phraseDraft, setPhraseDraft] = useState<string | null>(null);
-  const [savingPhrase, setSavingPhrase] = useState(false);
-  const [phraseSaved, setPhraseSaved] = useState(false);
-  const [phraseError, setPhraseError] = useState<string | null>(null);
+  const [done, setDone] = useState<string | null>(null);
 
-  async function control(body: Record<string, unknown>) {
+  async function control(body: Record<string, unknown>, confirmation?: string) {
     try {
       await call("/api/admin/control", { method: "POST", body: JSON.stringify(body) });
+      if (confirmation) setDone(confirmation);
       void refresh();
     } catch {
       // L'errore di connessione e' gia' mostrato da useAdminSnapshot al
@@ -56,185 +121,132 @@ export function SettingsConsole() {
     }
   }
 
-  if (!snapshot) {
-    return (
-      <p className="py-20 text-center text-ink-dim">
-        {error ?? "Carico le impostazioni..."}
-      </p>
-    );
-  }
-
-  const mode = snapshot.event.moderationMode;
-  const phraseValue = phraseDraft ?? snapshot.event.closingPhrase;
-  const phraseMaxLength = publicConfig.limits.closingPhraseMaxLength;
-  const phraseLength = countGraphemes(phraseValue);
-  const phraseTooLong = phraseLength > phraseMaxLength;
-  let phraseButtonLabel = "Salva";
-  if (savingPhrase) phraseButtonLabel = "Salvo...";
-  else if (phraseSaved) phraseButtonLabel = "Salvato";
-
-  /**
-   * Non riusa `control()`: quello ignora ogni errore in silenzio (va bene per
-   * mode/panic/purge, dove non c'e' niente da perdere), ma qui un fallimento
-   * silenzioso lascerebbe intendere che la frase sia stata salvata mentre non
-   * lo e' — e butterebbe via quello che si e' appena scritto.
-   */
-  async function savePhrase() {
-    setSavingPhrase(true);
-    setPhraseSaved(false);
-    setPhraseError(null);
-    try {
-      await call("/api/admin/control", {
-        method: "POST",
-        body: JSON.stringify({ action: "set-closing-phrase", phrase: phraseValue }),
-      });
-      // Atteso (non fire-and-forget): se il draft si azzera prima che lo
-      // snapshot sia aggiornato, il campo mostra per un istante la frase
-      // vecchia prima che arrivi quella nuova. Aspettando, il passaggio
-      // draft -> snapshot avviene con il valore gia' aggiornato.
-      await refresh();
-      setPhraseDraft(null);
-      setPhraseSaved(true);
-      window.setTimeout(() => setPhraseSaved(false), 2000);
-    } catch {
-      // Il draft resta: un salvataggio fallito non deve far perdere quello
-      // che si e' appena scritto.
-      setPhraseError("Salvataggio non riuscito. Riprova.");
-    } finally {
-      setSavingPhrase(false);
+  function armOrRun(armed: boolean, arm: (value: boolean) => void, run: () => void) {
+    if (!armed) {
+      arm(true);
+      setDone(null);
+      window.setTimeout(() => arm(false), 4000);
+      return;
     }
+    arm(false);
+    run();
   }
+
+  const loading = (
+    <p className="py-10 text-center text-sm text-ink-dim">{error ?? "Carico..."}</p>
+  );
 
   return (
-    <div className="flex flex-col gap-6 pb-6">
-      <header className="space-y-1">
-        <div className="flex items-baseline justify-between">
-          <h1 className="text-xl font-semibold">Impostazioni</h1>
-          <Link href="/admin" className="text-xs text-ink-faint underline underline-offset-2">
-            &larr; Moderazione
-          </Link>
-        </div>
-      </header>
-
-      {error && (
-        <p role="status" className="rounded-lg bg-amber-500/10 px-3 py-2 text-sm text-amber-300">
-          {error}
-        </p>
-      )}
-
-      <section className="space-y-2">
-        <h2 className="px-1 text-sm font-medium text-ink-dim">Modalità di moderazione</h2>
-        <div className="grid grid-cols-3 gap-1 rounded-xl bg-surface-raised p-1">
-          {(Object.keys(MODE_LABELS) as ModerationMode[]).map((option) => (
-            <button
-              key={option}
-              type="button"
-              onClick={() => void control({ action: "set-mode", mode: option })}
-              className={`rounded-lg py-2.5 text-sm font-medium transition ${
-                mode === option ? "bg-ink text-black" : "text-ink-dim active:bg-line"
-              }`}
-            >
-              {MODE_LABELS[option].title}
-            </button>
-          ))}
-        </div>
-        <p className="px-1 text-xs leading-relaxed text-ink-faint">{MODE_LABELS[mode].hint}</p>
-      </section>
-
-      <section className="space-y-2">
-        <h2 className="px-1 text-sm font-medium text-ink-dim">Schermata finale</h2>
-        <div className="space-y-1.5">
-          <div className="flex items-baseline justify-between px-1">
-            <label htmlFor="closing-phrase" className="text-xs text-ink-faint">
-              Frase di chiusura
-            </label>
-            <span className={`text-xs tabular-nums ${phraseTooLong ? "text-red-400" : "text-ink-faint"}`}>
-              {phraseLength} / {phraseMaxLength}
-            </span>
+    <>
+      <div role="tabpanel" hidden={tab !== "moderation"} className="space-y-4">
+        <Intro>
+          Cosa succede a un messaggio quando arriva: chi decide se va a schermo, e cosa succede se
+          non ci sei.
+        </Intro>
+        {snapshot ? (
+          <div className="space-y-2">
+            {(Object.keys(MODE_LABELS) as ModerationMode[]).map((option) => {
+              const selected = snapshot.event.moderationMode === option;
+              return (
+                <button
+                  key={option}
+                  type="button"
+                  onClick={() => void control({ action: "set-mode", mode: option })}
+                  aria-pressed={selected}
+                  className={`flex w-full items-start gap-3 rounded-2xl border p-4 text-left transition ${
+                    selected ? "border-accent bg-accent/10" : "border-line bg-surface-raised active:bg-line"
+                  }`}
+                >
+                  <span
+                    aria-hidden
+                    className={`mt-0.5 grid size-5 shrink-0 place-items-center rounded-full border-2 ${
+                      selected ? "border-accent" : "border-line"
+                    }`}
+                  >
+                    {selected && <span className="size-2.5 rounded-full bg-accent" />}
+                  </span>
+                  <span className="space-y-1">
+                    <span className="block font-semibold text-ink">{MODE_LABELS[option].title}</span>
+                    <span className="block text-sm leading-relaxed text-ink-dim">
+                      {MODE_LABELS[option].hint}
+                    </span>
+                  </span>
+                </button>
+              );
+            })}
           </div>
-          <textarea
-            id="closing-phrase"
-            value={phraseValue}
-            onChange={(e) => setPhraseDraft(e.target.value)}
-            rows={2}
-            disabled={savingPhrase}
-            aria-busy={savingPhrase}
-            className="w-full rounded-xl border border-line bg-surface-raised px-3 py-2.5 text-sm text-ink placeholder:text-ink-faint transition-opacity disabled:opacity-50"
-            placeholder="Frase mostrata a schermo quando premi «Vai alla schermata finale»"
-          />
-        </div>
-        {phraseError && (
-          <p role="status" className="px-1 text-xs text-red-400">
-            {phraseError}
-          </p>
+        ) : (
+          loading
         )}
-        <div className="flex items-center justify-between gap-3 px-1">
-          <p className="text-xs leading-relaxed text-ink-faint">
-            Appare a schermo quando in Moderazione premi «Vai alla schermata finale».
-          </p>
-          <button
-            type="button"
-            onClick={() => void savePhrase()}
-            disabled={savingPhrase || phraseDraft === null || phraseTooLong}
-            className="flex shrink-0 items-center gap-1.5 rounded-lg bg-ink px-3 py-1.5 text-xs font-medium text-black transition disabled:opacity-50"
-          >
-            {savingPhrase && (
-              <span className="h-3 w-3 animate-spin rounded-full border-2 border-black/30 border-t-black" />
-            )}
-            {phraseButtonLabel}
-          </button>
-        </div>
-      </section>
-
-      <section className="space-y-2">
-        <h2 className="px-1 text-sm font-medium text-ink-dim">Emergenza</h2>
-        <button
-          type="button"
-          onClick={() => {
-            if (!armedPanic) {
-              setArmedPanic(true);
-              window.setTimeout(() => setArmedPanic(false), 4000);
-              return;
-            }
-            setArmedPanic(false);
-            void control({ action: "clear" });
-          }}
-          className={`w-full rounded-xl border py-3.5 text-sm font-semibold transition ${
-            armedPanic
-              ? "border-red-500 bg-red-500/20 text-red-200"
-              : "border-red-500/40 text-red-400 active:bg-red-500/15"
-          }`}
-        >
-          {armedPanic ? "Tocca di nuovo per confermare" : "Svuota lo schermo adesso"}
-        </button>
-      </section>
-
-      {/* Eliminazione dei messaggi: volutamente defilato, non un bottone come
-          quello sopra. Serve poche volte (es. il pomeriggio del concerto,
-          dopo aver testato che tutto funzioni) ed e' irreversibile. */}
-      <div className="px-1 text-right">
-        <button
-          type="button"
-          onClick={() => {
-            if (!armedPurge) {
-              setArmedPurge(true);
-              window.setTimeout(() => setArmedPurge(false), 4000);
-              return;
-            }
-            setArmedPurge(false);
-            void control({ action: "purge" });
-          }}
-          className={`text-[0.7rem] underline-offset-2 transition ${
-            armedPurge
-              ? "font-semibold text-red-500 underline"
-              : "text-ink-faint/60 active:text-ink-faint"
-          }`}
-        >
-          {armedPurge
-            ? "Tocca di nuovo: elimina per sempre tutti i messaggi salvati"
-            : "Elimina tutti i messaggi"}
-        </button>
       </div>
-    </div>
+
+      <div role="tabpanel" hidden={tab !== "emergency"} className="space-y-4">
+        <Intro>Azioni che non si possono annullare. Ognuna chiede un secondo tocco di conferma.</Intro>
+        {done && (
+          <output className="block rounded-lg bg-emerald-500/10 px-3 py-2 text-sm text-emerald-300">
+            {done}
+          </output>
+        )}
+        {snapshot ? (
+          <>
+            <section className="space-y-3 rounded-2xl border border-red-500/30 bg-surface-raised p-4">
+              <div className="space-y-1">
+                <h3 className="font-semibold text-ink">Svuota lo schermo</h3>
+                <p className="text-sm leading-relaxed text-ink-dim">
+                  Se a schermo è finito qualcosa che non doveva. Toglie subito tutto dal
+                  maxischermo, e i messaggi già passati non tornano più in rotazione. Quelli che
+                  arrivano dopo si vedono normalmente.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  armOrRun(armedPanic, setArmedPanic, () =>
+                    void control({ action: "clear" }, "Schermo svuotato."),
+                  )
+                }
+                className={`w-full rounded-xl border py-3.5 text-sm font-semibold transition ${
+                  armedPanic
+                    ? "border-red-500 bg-red-500/20 text-red-200"
+                    : "border-red-500/40 text-red-400 active:bg-red-500/15"
+                }`}
+              >
+                {armedPanic ? "Tocca di nuovo per confermare" : "Svuota lo schermo adesso"}
+              </button>
+            </section>
+
+            <section className="space-y-3 rounded-2xl border border-line bg-surface-raised p-4">
+              <div className="space-y-1">
+                <h3 className="font-semibold text-ink">Elimina tutti i messaggi</h3>
+                <p className="text-sm leading-relaxed text-ink-dim">
+                  Per ripartire da zero, per esempio dopo le prove del pomeriggio. Cancella per
+                  sempre tutti i messaggi dell&apos;evento, e se avevi mandato la schermata finale
+                  torna alla rotazione. I testi e le frasi pronte restano.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  armOrRun(armedPurge, setArmedPurge, () =>
+                    void control({ action: "purge" }, "Messaggi eliminati."),
+                  )
+                }
+                className={`w-full rounded-xl border py-3 text-sm font-medium transition ${
+                  armedPurge
+                    ? "border-red-500 bg-red-500/20 text-red-200"
+                    : "border-line text-ink-dim active:bg-line"
+                }`}
+              >
+                {armedPurge
+                  ? "Tocca di nuovo: elimina per sempre"
+                  : `Elimina tutti i messaggi (${snapshot.stats.total})`}
+              </button>
+            </section>
+          </>
+        ) : (
+          loading
+        )}
+      </div>
+    </>
   );
 }

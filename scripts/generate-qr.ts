@@ -1,8 +1,11 @@
 /**
  * Genera il QR code da stampare o da proiettare.
  *
- *   npm run qr -- --url https://tuo-dominio.vercel.app
- *   npm run qr -- --url https://tuo-dominio.vercel.app --out qr.svg
+ *   npm run qr -- --url https://tuo-dominio.vercel.app/e/<slug>
+ *   npm run qr -- --url https://tuo-dominio.vercel.app/e/<slug> --out qr.svg
+ *
+ * L'URL e' quello della pagina pubblica dell'evento (`/e/<slug>`): lo stesso
+ * QR si scarica anche da /admin/settings, senza terminale.
  *
  * Il QR punta alla pagina del pubblico. Contro lo spam da fuori c'e'
  * Turnstile (spento di default, si accende da env).
