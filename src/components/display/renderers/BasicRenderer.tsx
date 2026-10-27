@@ -41,18 +41,21 @@ export function BasicRenderer({ current, phase, stats }: RendererProps) {
       // La key rimonta il nodo a ogni messaggio: e' cio' che fa ripartire
       // l'animazione di ingresso e lo zoom senza orchestrare nulla a mano.
       key={current.id}
-      className="flex max-w-[85vw] flex-col items-center gap-10 text-center"
+      className="flex max-w-[85vw] flex-col items-center gap-[4vh] text-center"
       initial={{ scale: 1 }}
       animate={{ scale: ZOOM_SCALE }}
       transition={{ duration: onScreenMs / 1000, ease: "linear" }}
     >
-      <p className="text-[clamp(2.5rem,5.5vw,7rem)] font-semibold leading-[1.15] tracking-tight text-balance text-ink">
+      {/* Dimensionato per essere letto dal fondo della sala: legato anche
+          all'altezza (vh) oltre che alla larghezza, cosi' un messaggio alla
+          lunghezza massima, con lo zoom finale, sta ancora nello schermo. */}
+      <p className="text-[clamp(3rem,min(6.5vw,11vh),10rem)] font-extrabold leading-[1.1] tracking-tight text-balance text-ink">
         <AnimatedLetters text={current.body} phase={phase} />
       </p>
 
       {current.name && (
         <motion.p
-          className="text-[clamp(1.25rem,2vw,2.5rem)] font-light text-ink-dim"
+          className="text-[clamp(1.75rem,min(3.2vw,5.5vh),5rem)] font-semibold text-ink/80"
           initial={{ opacity: 0, y: NAME_RISE_DISTANCE }}
           animate={isExiting ? { opacity: 0, y: "0em" } : { opacity: 1, y: "0em" }}
           transition={
