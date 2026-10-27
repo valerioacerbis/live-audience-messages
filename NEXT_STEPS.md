@@ -6,9 +6,14 @@ contesto della conversazione in cui il progetto è nato.
 Leggi prima il [README](README.md) — architettura, scelte e RUNBOOK stanno lì.
 Questo file dice solo **cosa resta da fare e in che ordine**.
 
-**Data della prima serata: fine ottobre 2026.** È il vincolo che ordina tutto.
+**La prima serata (fine ottobre 2026) è andata.** Dal 2026-10-27 il progetto
+è multi-account ed è in produzione in questa forma.
 
-> **Filo aperto, ripartire da qui:** [Blocco F — latenza sotto carico](#blocco-f--latenza-sotto-carico--aperto).
+> **Ripartire da qui:** [Multi-account — in produzione](#multi-account--in-produzione-dal-2026-10-27),
+> sezione "Alla ripresa". Il filo storico qui sotto (Blocco F) resta valido
+> ma non è il prossimo passo.
+>
+> **Filo storico:** [Blocco F — latenza sotto carico](#blocco-f--latenza-sotto-carico--aperto).
 > La tenuta a 350 spettatori è verificata per quanto riguarda i rifiuti (zero) e
 > il rilascio automatico (perfetto). Il p95 dell'invio era arrivato a 10.8s con
 > una modifica che è stata **riportata indietro** (2026-09-01) perché il
@@ -18,47 +23,74 @@ Questo file dice solo **cosa resta da fare e in che ordine**.
 
 ---
 
-## Multi-account — branch `feat/multi-account` (2026-10-27)
+## Multi-account — in produzione dal 2026-10-27
 
-La prima serata (Smooth Criminals) è andata. Il progetto ora serve **più
-account, un evento ciascuno**, su invito. Piano e decisioni in
-[PIANO_MULTI_ACCOUNT.md](PIANO_MULTI_ACCOUNT.md); come funziona nel
-[README](README.md#account-ed-eventi).
+Il progetto serve **più account, un evento ciascuno**, su invito. Piano e
+decisioni in [PIANO_MULTI_ACCOUNT.md](PIANO_MULTI_ACCOUNT.md); come funziona
+nel [README](README.md#account-ed-eventi).
 
-**Fatto e verificato** (160 test, typecheck, `next build`; flusso completo via
-HTTP con due account sul driver `memory`): invito monouso, registrazione,
-login/logout, "Crea il tuo QR", testi personalizzabili con fallback campo per
-campo, pagina pubblica `/e/<slug>` in ISR, `/display/<chiave>` e
-`/qr/<chiave>`, QR scaricabile, frasi pronte per evento, isolamento tra
-eventi (moderazione, chiusura, telemetria `seen`, feed). Chiuso anche D2.
+### Stato al 2026-10-27, fine sessione
 
-**Non ancora verificato:**
+- **Codice:** su `main`, pushato. Commit `be9fea2` (lavoro multi-account),
+  `bb56f6d` (testo dei messaggi più grande sul display, dall'altra sessione),
+  `d018a83` (merge). 165 test, typecheck e `next build` verdi. Deploy di
+  produzione partito dal push; `/api/health` in produzione risponde nel
+  formato nuovo con `db: supabase`.
+- **Database di produzione (Supabase):** svuotato di proposito (eventi e
+  messaggi della serata Smooth Criminals, decisione dell'utente: "partiamo da
+  zero"), poi applicate `0004_accounts.sql` e `0005_roles.sql`. Verifica fatta:
+  RLS attiva su tutte le tabelle, `anon` non può più eseguire
+  `insert_message_idempotent`, `service_role` può eseguire `redeem_invite`.
+- **Variabili Vercel (Production):** `ADMIN_PASSWORD` rigenerata dall'utente
+  con un valore casuale (ora serve solo per `/api/health?k=`);
+  `RATE_LIMIT_ENABLED=true`; `NEXT_PUBLIC_EVENT_SLUG` e
+  `NEXT_PUBLIC_CLOSING_PHRASE` non esistono (frase finale di default:
+  "Grazie a tutti").
+- **Account in produzione:** uno solo, username `admin`, ruolo `admin`
+  (nominato con `npm run accounts -- make-admin --user admin`). Registrato
+  dall'utente col primo invito, creato da terminale.
 
-- `/admin/settings` (link, QR, form dei testi) **mai visto a schermo**: solo
-  HTML via curl. Da guardare su un telefono vero.
-- Driver **Supabase** mai provato con il nuovo codice: le query nuove
-  (`getSessionUser` con join `users!inner`, il riconoscimento del vincolo
-  `events_owner_uniq` in `createEvent`, la RPC `redeem_invite`) sono il primo
-  sospetto se qualcosa non va.
-- Il blocco F (latenza sotto carico) resta aperto, e con più eventi nella
-  stessa sera il carico si somma.
+### Alla ripresa
 
-**Per andare in produzione, in quest'ordine:**
+1. **Evento `default` orfano.** Il vecchio sito l'aveva ricreato prima del
+   deploy. Non confermato se l'utente l'ha già tolto. Nello SQL Editor:
+   `delete from public.events where owner_id is null;` (tocca solo eventi
+   senza proprietario).
+2. **Giro completo in produzione mai fatto:** QR → messaggio dal telefono →
+   moderazione → display. È la prima prova del nuovo codice contro Supabase
+   vero: le query nuove (`getSessionUser` con join `users!inner`, il
+   riconoscimento del vincolo `events_owner_uniq` in `createEvent`, la RPC
+   `redeem_invite`) sono il primo sospetto se qualcosa non va. La
+   registrazione è già passata, quindi `redeem_invite` funziona.
+3. Display e demo non ancora visti su uno schermo vero con la versione nuova.
+4. Il blocco F (latenza sotto carico) resta aperto, e con più eventi nella
+   stessa sera il carico si somma.
+5. **Lint:** l'unico errore (`set-state-in-effect` in `useReviewSnapshot.ts`)
+   c'era già prima del multi-account.
 
-1. SQL Editor di Supabase → [`0004_accounts.sql`](supabase/migrations/0004_accounts.sql),
-   poi [`0005_roles.sql`](supabase/migrations/0005_roles.sql).
-   Sono additive: il codice attuale in produzione continua a funzionare con le
-   colonne nuove. Al contrario no: il codice nuovo senza le migration si rompe.
-2. Su Vercel: togliere `NEXT_PUBLIC_EVENT_SLUG` (non letta più),
-   rigenerare `ADMIN_PASSWORD` (ora è solo la chiave di `/api/health?k=`).
-3. Deploy del branch.
-4. Con `.env.local` puntato a Supabase: `npm run accounts -- invite --url https://<dominio>`,
-   registrarsi, nominarsi admin (`npm run accounts -- make-admin --user <nome>`;
-   da lì gli inviti si generano da /admin/accounts), e se serve riprendere l'evento Smooth Criminals
-   `npm run accounts -- assign-event --slug default --user <nome>` (la
-   migration gli ha già copiato i vecchi testi).
-5. Il vecchio QR stampato punta a `/`, che ora rimanda al login: è voluto,
-   l'evento è finito.
+### Come si lavora su questo progetto (da questa sessione)
+
+- Commit e push con la chiave SSH personale di Valerio; il deploy parte da
+  solo dal push su `main`. **Non** usare il connettore Vercel di claude.ai
+  (è legato a un altro account, risponde 403).
+- `npm run accounts -- <comando>` usa il database di `.env.local`: nella
+  cartella principale è **Supabase di produzione**. La prima riga stampata
+  (`Database: …`) lo conferma.
+- Il dev server su `localhost:3000` dalla cartella principale scrive su
+  Supabase vero. Per provare senza toccarlo c'è il worktree
+  `.claude/worktrees/multi-account` (branch `feat/multi-account`, già unito):
+  senza `.env.local`, usa il driver `memory`. Si può rimuovere con
+  `git worktree remove .claude/worktrees/multi-account` quando non serve più.
+
+### Cosa è stato fatto, in breve
+
+Account su invito (username + password scrypt), ruoli `admin`/`organizer`,
+un evento per account con pagina pubblica `/e/<slug>` e regia su
+`/display/<chiave>` e `/qr/<chiave>`, tutti i testi pubblici
+personalizzabili con anteprima, home esplicativa, guida "Link e QR",
+moderazione con il solo pulsante "Menu", tempi del display solo di lettura
+(niente più riferimenti agli 8:25 di Man in the Mirror). I dettagli per area
+sono nei paragrafi qui sotto.
 
 **Menu che si spiega da solo (2026-10-27):** ogni voce di `/admin/menu` ha
 un'anteprima (il QR vero, i conteggi veri di Revisione, le schede delle
