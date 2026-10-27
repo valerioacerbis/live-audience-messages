@@ -29,12 +29,11 @@ const NAME_EXIT_EASE = [0.7, 0, 0.84, 0] as const;
  * messaggio alla volta. Deve sembrare il primo elemento di un'esperienza
  * audiovisiva, non una bacheca.
  */
-export function BasicRenderer({ current, phase, stats }: RendererProps) {
+export function BasicRenderer({ current, phase }: RendererProps) {
   if (!current) return null;
 
   const isExiting = phase === "exiting";
-  const onScreenMs =
-    publicConfig.display.enterMs + holdDurationMs(current.body.length, stats.queueDepth);
+  const onScreenMs = publicConfig.display.enterMs + holdDurationMs(current.body.length);
 
   return (
     <motion.div

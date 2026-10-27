@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 
 import { publicConfig } from "@/lib/config.public";
+import { holdDurationMs, rotationLoopMs } from "@/lib/display/timing";
 import type { ModerationMode } from "@/lib/domain/types";
 import { useAdminSnapshot } from "./useAdminSnapshot";
 
@@ -11,11 +12,11 @@ import { useAdminSnapshot } from "./useAdminSnapshot";
  * Console di moderazione.
  *
  * Pensata per un telefono tenuto con una mano, al buio, mentre la band suona.
- * Due bersagli grandi, nessun menu, nessuna conferma sulle azioni normali
- * (sono reversibili). Tutto cio' che si tocca poche volte per serata — il
- * cambio di modalita', il reset, lo svuotamento dello schermo — vive in
- * `/admin/settings`, apposta fuori da qui: questa pagina deve restare quella
- * su cui si sta per tutto lo show, senza distrazioni.
+ * Due bersagli grandi, nessuna conferma sulle azioni normali (sono
+ * reversibili). Tutto il resto — link e QR, revisione, impostazioni,
+ * account — e' dietro un solo pulsante "Menu" (`/admin/menu`), apposta
+ * fuori da qui: questa pagina deve restare quella su cui si sta per tutto
+ * lo show, senza distrazioni.
  *
  * Ha anche un ruolo che non si vede: il polling di questa pagina E' il segnale
  * di presenza dell'operatore. Aprirla o chiuderla e' l'unico gesto necessario
@@ -29,67 +30,53 @@ const MODE_TITLES: Record<ModerationMode, string> = {
   auto: "Automatica",
 };
 
-type Urgency = "low" | "normal" | "comfortable" | "overflow";
-
 /**
- * Quante frasi ci sono in rotazione rispetto alla durata della canzone e' il
- * segnale che conta per il moderatore: sotto `lowRotationThreshold` serve
- * intervenire, da `comfortableRotationThreshold` bastano per tutto il brano,
- * da `overflowRotationThreshold` sono piu' di quante ne entrino.
+ * Durata leggibile al buio, con un'occhiata: "45 s", "2 min", "1 min 30 s".
+ * Arrotondata, perche' e' una stima e non deve sembrare un cronometro.
  */
-function rotationUrgency(count: number): Urgency {
-  const { lowRotationThreshold, comfortableRotationThreshold, overflowRotationThreshold } =
-    publicConfig.moderation;
-  if (count < lowRotationThreshold) return "low";
-  if (count < comfortableRotationThreshold) return "normal";
-  if (count < overflowRotationThreshold) return "comfortable";
-  return "overflow";
+function formatDuration(ms: number): string {
+  const seconds = Math.round(ms / 1000);
+  if (seconds < 60) return `${seconds} s`;
+  const minutes = Math.floor(seconds / 60);
+  const rest = Math.round((seconds % 60) / 10) * 10;
+  if (rest === 0 || minutes >= 10) return `${minutes} min`;
+  if (rest === 60) return `${minutes + 1} min`;
+  return `${minutes} min ${rest} s`;
 }
 
-const URGENCY_LIGHT: Record<Urgency, string> = {
-  low: "bg-red-500",
-  normal: "bg-amber-400",
-  comfortable: "bg-emerald-500",
-  overflow: "bg-sky-400",
-};
+/**
+ * Quante frasi stanno girando e ogni quanto torna la stessa.
+ *
+ * Niente soglie legate a un brano: il giro completo e' un tempo, e chi modera
+ * lo confronta con il suo spettacolo (un brano di 4 minuti, un atto di 40).
+ * L'unica soglia e' quella sotto cui le frasi si ripetono di continuo,
+ * qualunque cosa stia succedendo sul palco.
+ */
+function RotationSummary({ count }: Readonly<{ count: number }>) {
+  const low = count < publicConfig.moderation.lowRotationThreshold;
+  const loop = rotationLoopMs(count);
+  const hold = holdDurationMs(publicConfig.display.typicalMessageLength);
 
-/** Etichette della legenda: brevi, da leggere al buio con un'occhiata. */
-const URGENCY_LEGEND: { urgency: Urgency; range: string; label: string }[] = (() => {
-  const { lowRotationThreshold: low, comfortableRotationThreshold: ok, overflowRotationThreshold: max } =
-    publicConfig.moderation;
-  return [
-    { urgency: "low", range: `0–${low - 1}`, label: "Poche: si ripetono di continuo" },
-    { urgency: "normal", range: `${low}–${ok - 1}`, label: "Non bastano: alcune si ripeteranno" },
-    { urgency: "comfortable", range: `${ok}–${max - 1}`, label: "Bastano per tutta la canzone" },
-    { urgency: "overflow", range: `${max}+`, label: "Più della canzone: le ultime usciranno dopo" },
-  ];
-})();
+  let detail = "Nessuna frase a schermo: compariranno appena approvate.";
+  if (count === 1) detail = "Resta ferma a schermo finché non ne arriva un'altra.";
+  else if (count > 1) detail = `La stessa frase torna a schermo ogni ${formatDuration(loop)} circa.`;
 
-function RotationLight({ count, urgency }: Readonly<{ count: number; urgency: Urgency }>) {
-  const current = URGENCY_LEGEND.find((row) => row.urgency === urgency);
   return (
-    <div className="space-y-3 rounded-2xl border border-line bg-surface-raised p-4">
-      <div className="flex items-center gap-3">
-        <span aria-hidden className={`h-5 w-5 shrink-0 rounded-full ${URGENCY_LIGHT[urgency]}`} />
-        <div className="leading-tight">
-          <p className="text-base font-semibold text-ink">
-            <span className="font-mono tabular-nums">{count}</span> frasi in rotazione
-          </p>
-          <p className="text-sm text-ink-dim">{current?.label}</p>
-        </div>
+    <div className="flex items-center gap-3 rounded-2xl border border-line bg-surface-raised p-4">
+      <span
+        aria-hidden
+        className={`h-5 w-5 shrink-0 rounded-full ${low ? "bg-red-500" : "bg-emerald-500"}`}
+      />
+      <div className="leading-tight">
+        <p className="text-base font-semibold text-ink">
+          <span className="font-mono tabular-nums">{count}</span>{" "}
+          {count === 1 ? "frase in rotazione" : "frasi in rotazione"}
+        </p>
+        <p className="text-sm text-ink-dim">{detail}</p>
+        <p className="mt-1 text-xs text-ink-faint">
+          Ogni frase resta a schermo circa {formatDuration(hold)}, il tempo per leggerla con calma.
+        </p>
       </div>
-      <ul className="space-y-1 border-t border-line pt-3 text-xs">
-        {URGENCY_LEGEND.map((row) => (
-          <li
-            key={row.urgency}
-            className={`flex items-center gap-2 ${row.urgency === urgency ? "text-ink" : "text-ink-faint"}`}
-          >
-            <span aria-hidden className={`h-2.5 w-2.5 shrink-0 rounded-full ${URGENCY_LIGHT[row.urgency]}`} />
-            <span className="w-12 shrink-0 font-mono tabular-nums">{row.range}</span>
-            <span>{row.label}</span>
-          </li>
-        ))}
-      </ul>
     </div>
   );
 }
@@ -124,7 +111,7 @@ export function AdminConsole() {
     try {
       await call("/api/admin/moderate", {
         method: "POST",
-        body: JSON.stringify({ eventSlug: publicConfig.event.slug, id, action }),
+        body: JSON.stringify({ id, action }),
       });
       confirmed.current.add(id);
       setSnapshot((prev) =>
@@ -149,7 +136,7 @@ export function AdminConsole() {
     try {
       const result = (await call("/api/admin/control", {
         method: "POST",
-        body: JSON.stringify({ action: "add-synthetic", eventSlug: publicConfig.event.slug }),
+        body: JSON.stringify({ action: "add-synthetic" }),
       })) as { added: number; available: number };
       setNotice(`${result.added} frasi aggiunte.`);
       // Aggiorna subito il residuo disponibile, senza aspettare il prossimo
@@ -167,7 +154,7 @@ export function AdminConsole() {
     try {
       await call("/api/admin/control", {
         method: "POST",
-        body: JSON.stringify({ action: "end-event", eventSlug: publicConfig.event.slug }),
+        body: JSON.stringify({ action: "end-event" }),
       });
       void refresh();
     } catch {
@@ -179,7 +166,7 @@ export function AdminConsole() {
     try {
       await call("/api/admin/control", {
         method: "POST",
-        body: JSON.stringify({ action: "reopen-event", eventSlug: publicConfig.event.slug }),
+        body: JSON.stringify({ action: "reopen-event" }),
       });
       void refresh();
     } catch {
@@ -195,19 +182,34 @@ export function AdminConsole() {
     );
   }
 
-  const urgency = rotationUrgency(snapshot.stats.rotating);
+  const lowRotation = snapshot.stats.rotating < publicConfig.moderation.lowRotationThreshold;
   const syntheticExhausted = snapshot.syntheticAvailable === 0;
+  const syntheticNone = snapshot.syntheticTotal === 0;
   let syntheticButtonLabel = "+ Aggiungi 10 frasi pronte";
   if (addingSynthetic) syntheticButtonLabel = "Aggiungo...";
+  else if (syntheticNone) syntheticButtonLabel = "Nessuna frase pronta: scrivile in Impostazioni";
   else if (syntheticExhausted) syntheticButtonLabel = "Frasi pronte esaurite";
 
   return (
     <>
       <div className="flex flex-col gap-6 pb-28">
         <header className="space-y-3">
-          <h1 className="text-xl font-semibold">Moderazione</h1>
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <h1 className="text-xl font-semibold">Moderazione</h1>
+              <p className="truncate text-xs text-ink-faint">{snapshot.event.name}</p>
+            </div>
+            {/* L'unica uscita da questa pagina: tutto il resto (link, testi,
+                revisione, account) sta nel menu, lontano da chi modera. */}
+            <Link
+              href="/admin/menu"
+              className="shrink-0 rounded-full border border-line px-4 py-2 text-sm font-medium text-ink-dim transition active:bg-line"
+            >
+              Menu
+            </Link>
+          </div>
 
-          <RotationLight count={snapshot.stats.rotating} urgency={urgency} />
+          <RotationSummary count={snapshot.stats.rotating} />
 
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-ink-faint">
             {snapshot.event.moderationMode !== "auto" && (
@@ -222,26 +224,18 @@ export function AdminConsole() {
             </span>
           </div>
 
-          <div className="flex items-center justify-between text-xs">
-            <span className="text-ink-faint">
-              Modalità: <span className="font-medium text-ink-dim">{MODE_TITLES[snapshot.event.moderationMode]}</span>
-            </span>
-            <span className="flex gap-3">
-              <Link href="/admin/review" className="text-ink-faint underline underline-offset-2">
-                Revisione
-              </Link>
-              <Link href="/admin/settings" className="text-ink-faint underline underline-offset-2">
-                Impostazioni
-              </Link>
-            </span>
-          </div>
+          <p className="text-xs text-ink-faint">
+            Modalità: <span className="font-medium text-ink-dim">{MODE_TITLES[snapshot.event.moderationMode]}</span>
+          </p>
 
           <div className="space-y-2">
-            {urgency === "low" && (
+            {lowRotation && (
               <p className="rounded-lg bg-amber-500/10 px-3 py-2 text-xs leading-relaxed text-amber-300">
-                {syntheticExhausted
-                  ? "Poche frasi in rotazione, e le frasi pronte sono finite."
-                  : "Poche frasi in rotazione: aggiungi 10 frasi pronte."}
+                {syntheticNone
+                  ? "Poche frasi in rotazione. Puoi scrivere delle frasi pronte in Impostazioni, per riempire lo schermo quando il pubblico scrive poco."
+                  : syntheticExhausted
+                    ? "Poche frasi in rotazione, e le frasi pronte sono finite."
+                    : "Poche frasi in rotazione: si ripetono di continuo. Aggiungi 10 frasi pronte."}
               </p>
             )}
             <button

@@ -11,8 +11,16 @@ import {
 import { useDisplayClock } from "./useDisplayClock";
 import { useMessageStream, type MessageStreamState } from "./useMessageStream";
 
-const CACHE_KEY = "lam:display:cache";
 const CACHE_LIMIT = 30;
+
+/**
+ * Una cache per evento: lo stesso browser puo' aprire il display di due
+ * eventi diversi (le prove di due account sullo stesso portatile), e i
+ * messaggi dell'uno non devono mai ricomparire sullo schermo dell'altro.
+ */
+function cacheKey(eventSlug: string): string {
+  return `lam:display:cache:${eventSlug}`;
+}
 
 interface CachedFeed {
   cursor: string | null;
@@ -28,26 +36,26 @@ interface CachedFeed {
  * da dov'era. E' poco codice per uno scenario che, con una connessione in
  * tethering, non e' affatto improbabile.
  */
-function readCache(): CachedFeed | null {
+function readCache(eventSlug: string): CachedFeed | null {
   try {
-    const raw = window.localStorage.getItem(CACHE_KEY);
+    const raw = window.localStorage.getItem(cacheKey(eventSlug));
     return raw ? (JSON.parse(raw) as CachedFeed) : null;
   } catch {
     return null;
   }
 }
 
-function writeCache(feed: CachedFeed): void {
+function writeCache(eventSlug: string, feed: CachedFeed): void {
   try {
-    window.localStorage.setItem(CACHE_KEY, JSON.stringify(feed));
+    window.localStorage.setItem(cacheKey(eventSlug), JSON.stringify(feed));
   } catch {
     // localStorage pieno o disabilitato: e' una comodita', non un requisito.
   }
 }
 
-function clearCache(): void {
+function clearCache(eventSlug: string): void {
   try {
-    window.localStorage.removeItem(CACHE_KEY);
+    window.localStorage.removeItem(cacheKey(eventSlug));
   } catch {
     // Idem: se non si riesce a scrivere, non si riusciva nemmeno a leggere prima.
   }
@@ -58,8 +66,12 @@ export interface DisplayEngine {
   connection: MessageStreamState;
 }
 
-export function useDisplayEngine(eventSlug: string): DisplayEngine {
-  const [state, dispatch] = useReducer(displayReducer, undefined, initialDisplayState);
+export function useDisplayEngine(
+  eventSlug: string,
+  displayKey: string,
+  closingPhrase: string,
+): DisplayEngine {
+  const [state, dispatch] = useReducer(displayReducer, closingPhrase, initialDisplayState);
 
   // Lo stream legge il cursore da qui quando fa una fetch, cioe' sempre dopo
   // il render: l'aggiornamento in un effetto e' abbastanza tempestivo.
@@ -81,8 +93,8 @@ export function useDisplayEngine(eventSlug: string): DisplayEngine {
     // Il panic button e' pensato per essere irreversibile: se la cache locale
     // sopravvivesse, un refresh subito dopo rimetterebbe a schermo cio' che
     // si voleva togliere, prima ancora che il feed dal server torni vuoto.
-    clearCache();
-  }, []);
+    clearCache(eventSlug);
+  }, [eventSlug]);
 
   const onEndedChange = useCallback((value: boolean) => {
     dispatch({ type: "ended", value });
@@ -94,7 +106,7 @@ export function useDisplayEngine(eventSlug: string): DisplayEngine {
 
   const getCursor = useCallback(() => stateRef.current.cursor, []);
 
-  const connection = useMessageStream(eventSlug, {
+  const connection = useMessageStream(eventSlug, displayKey, {
     onMessages,
     onRemove,
     onClear,
@@ -105,16 +117,16 @@ export function useDisplayEngine(eventSlug: string): DisplayEngine {
 
   /* --- ripartenza a freddo dalla cache --- */
   useEffect(() => {
-    const cached = readCache();
+    const cached = readCache(eventSlug);
     if (cached?.messages.length) {
       dispatch({ type: "restoreCache", messages: cached.messages, now: Date.now() });
     }
-  }, []);
+  }, [eventSlug]);
 
   useEffect(() => {
     if (state.all.length === 0) return;
-    writeCache({ cursor: state.cursor, messages: state.all.slice(-CACHE_LIMIT) });
-  }, [state.all, state.cursor]);
+    writeCache(eventSlug, { cursor: state.cursor, messages: state.all.slice(-CACHE_LIMIT) });
+  }, [eventSlug, state.all, state.cursor]);
 
   useDisplayClock(dispatch);
 
@@ -129,12 +141,12 @@ export function useDisplayEngine(eventSlug: string): DisplayEngine {
     void fetch("/api/messages/seen", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ids: unreported.map((m) => m.id) }),
+      body: JSON.stringify({ key: displayKey, ids: unreported.map((m) => m.id) }),
       keepalive: true,
     }).catch(() => {
       // Telemetria: se fallisce, lo spettacolo continua.
     });
-  }, [state.all]);
+  }, [displayKey, state.all]);
 
   return useMemo(() => ({ state, connection }), [state, connection]);
 }

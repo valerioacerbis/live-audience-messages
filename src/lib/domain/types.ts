@@ -34,8 +34,23 @@ export type RejectReason =
 
 export interface EventRecord {
   id: string;
+  /** Pubblico: sta nell'URL del form (`/e/<slug>`) e quindi nel QR. */
   slug: string;
   name: string;
+  /** Account proprietario. Un account ha al massimo un evento. */
+  ownerId: string | null;
+  /**
+   * Segreta: apre `/display/<chiave>` e `/qr/<chiave>`. Distinta dallo slug
+   * perche' lo slug finisce stampato sul QR, e chiunque lo inquadri non deve
+   * poter aprire il display o il pannello di qualcun altro.
+   */
+  displayKey: string;
+  /**
+   * Testi pubblici cosi' come salvati, non validati: li risolve
+   * `resolveEventCopy`, campo per campo, con i default al posto di cio' che
+   * manca o non torna.
+   */
+  copy: unknown;
   status: "draft" | "live" | "ended";
   moderationMode: ModerationMode;
   /** Frase della schermata di chiusura. `null` = usa il default applicativo. */
@@ -46,6 +61,24 @@ export interface EventRecord {
   clearedAt: string | null;
   createdAt: string;
   endedAt: string | null;
+}
+
+/**
+ * `admin`: gestisce il servizio (inviti, account). `organizer`: gestisce
+ * solo il proprio evento. Valori in inglese, come nel database.
+ */
+export type UserRole = "admin" | "organizer";
+
+export interface UserRecord {
+  id: string;
+  role: UserRole;
+  /** Minuscolo, `[a-z0-9._-]`, da 3 a 32 caratteri. */
+  username: string;
+  /** `scrypt$...`: mai la password, mai un hash senza salt. */
+  passwordHash: string;
+  createdAt: string;
+  /** Account sospeso: non entra piu', e le sue sessioni non valgono piu'. */
+  disabledAt: string | null;
 }
 
 export interface MessageRecord {

@@ -3,26 +3,33 @@
 Il pubblico inquadra un QR code, scrive una dedica dal telefono, e il messaggio
 compare sul maxischermo in tempo reale.
 
+Più persone possono usarla, ognuna con il suo account (su invito) e **un
+evento**: il suo QR, la sua moderazione, il suo maxischermo, i suoi testi.
+Vedi [Account ed eventi](#account-ed-eventi).
+
 ```
-PUBBLICO → QR → /            → POST /api/messages → DB
+PUBBLICO → QR → /e/<slug>    → POST /api/messages → DB
                                       ↓
                               campanella realtime
                                       ↓
-                  /display → GET /api/messages?since=… → maxischermo
+     /display/<chiave> → GET /api/messages?key=…&since=… → maxischermo
                                       ↑
-                              /admin (moderazione)
+                              /admin (moderazione, con login)
 ```
 
 Il maxischermo ha **due pagine**, e si passa dall'una all'altra quando decidi tu:
 
 ```
-/qr        prima e tra un set e l'altro — solo il QR
+/qr/<chiave>        prima e tra un set e l'altro — solo il QR
    │
    │  (i messaggi intanto arrivano e si accumulano sul server)
    ▼
-/display   dal momento in cui parte lo spettacolo — solo messaggi
-           il QR non ricompare mai
+/display/<chiave>   dal momento in cui parte lo spettacolo — solo messaggi
+                    il QR non ricompare mai
 ```
+
+`<slug>` è pubblico (sta stampato nel QR); `<chiave>` è segreta e apre solo
+le pagine di regia. I link esatti di ogni evento sono in `/admin/settings`.
 
 ---
 
@@ -33,29 +40,84 @@ npm install
 npm run dev
 ```
 
-Non serve un account. Non serve Docker. Non serve configurare niente.
+Non serve Supabase. Non serve Docker. Non serve configurare niente. Serve
+solo un account, che si crea con un invito:
+
+```bash
+npm run accounts -- invite     # stampa un link /admin/signup?invito=…
+```
+
+Crea l'invito **prima** di avviare `npm run dev`: il driver `memory` legge il
+suo file una volta sola, all'avvio. Apri il link, crea l'account, dai un
+nome all'evento: da lì `/admin/settings` ha tutti i link.
 
 | pagina | indirizzo |
 | --- | --- |
-| Pubblico | http://localhost:3000 |
-| Maxischermo — invito | http://localhost:3000/qr |
-| Maxischermo — messaggi | http://localhost:3000/display |
-| Moderazione | http://localhost:3000/admin/login (password: `dev-admin-password`) |
-| Moderazione — impostazioni | http://localhost:3000/admin/settings |
+| Pubblico | http://localhost:3000/e/&lt;slug&gt; |
+| Maxischermo — invito | http://localhost:3000/qr/&lt;chiave&gt; |
+| Maxischermo — messaggi | http://localhost:3000/display/&lt;chiave&gt; |
+| Moderazione | http://localhost:3000/admin |
+| Menu (link e QR, revisione, impostazioni, account) | http://localhost:3000/admin/menu |
+| Impostazioni (testi, moderazione, emergenza) | http://localhost:3000/admin/settings |
 
 Con i default l'app gira con un file JSON al posto del database e senza
 WebSocket: la latenza è di ~2 secondi invece di ~150 ms, tutto il resto è
 identico. Serve per sviluppare, e nella sezione [Piano C](#piano-c--se-al-locale-non-cè-rete)
 si scoprirà che serve anche ad altro.
 
-Per provarlo davvero: apri `/display` su un secondo schermo e lancia
+Per provarlo davvero: apri il display su un secondo schermo e lancia
 
 ```bash
-npm run burst -- --count 50 --window 5
+npm run burst -- --count 50 --window 5 --event <slug>
 ```
 
 Poi **guarda lo schermo**. Nessuna asserzione sostituisce il vedere se la coda
 si smaltisce e se l'ordine tiene.
+
+---
+
+## Account ed eventi
+
+- **Su invito.** Nessuna registrazione aperta: un invito vale per un solo
+  account, e nel database ne resta solo l'hash.
+- **Due ruoli.** `admin` (chi gestisce il servizio) vede nel Menu del
+  pannello la voce **Account**: genera inviti, vede tutti gli account e i loro eventi,
+  reimposta password (ne genera una temporanea, mostrata una volta),
+  sospende e riattiva. `organizer` (tutti gli altri) gestisce solo il
+  proprio evento; per lui `/admin/accounts` non esiste e la sua API risponde
+  403. Il ruolo lo controlla il server a ogni richiesta.
+- **Username e password**, niente email. Una password dimenticata la
+  reimposta chi gestisce il servizio (vedi sotto).
+- **Un account, un evento.** Lo garantisce un vincolo nel database, non il
+  codice: un doppio tap su "Crea" non produce due eventi.
+- **L'evento viene sempre dalla sessione.** Nessuna route del pannello accetta
+  uno slug o un id di evento dal browser: un account non può moderare, chiudere
+  o svuotare l'evento di un altro, nemmeno conoscendone gli id. Ci sono test
+  apposta (`tests/unit/service.test.ts`, "isolamento tra eventi").
+- **Due identificativi per evento.** Lo slug (8 caratteri, pubblico, nel QR)
+  apre solo il form. La chiave (32 caratteri esadecimali, segreta) apre
+  `/display` e `/qr`: chi inquadra il QR non arriva alla regia.
+- **Tutti i testi pubblici sono dell'evento**: nome, titolo, descrizione,
+  segnaposto, pulsante, nota, pagina di conferma, schermata del QR, frase
+  finale, frasi pronte. Si cambiano da `/admin/settings`. Un campo rotto o
+  mancante ricade sul suo default senza rompere la pagina
+  ([`src/lib/domain/eventCopy.ts`](src/lib/domain/eventCopy.ts)).
+
+Il primo admin si nomina da terminale, una volta sola. Gli stessi comandi
+restano come riserva del pannello. Lavorano sul database di `.env.local`:
+
+```bash
+npm run accounts -- invite --url https://<dominio>       # link di invito
+npm run accounts -- reset-password --user <nome> --password <nuova>
+npm run accounts -- disable --user <nome>                # sospende e chiude le sessioni
+npm run accounts -- enable --user <nome>
+npm run accounts -- assign-event --slug default --user <nome>  # l'evento di prima degli account
+npm run accounts -- make-admin --user <nome>             # e make-organizer per tornare indietro
+```
+
+La pagina del pubblico `/e/<slug>` è in cache (ISR, 5 minuti): centinaia di
+telefoni che inquadrano il QR nello stesso minuto non diventano centinaia di
+letture dal database. Salvare i testi invalida la cache subito.
 
 ---
 
@@ -159,14 +221,18 @@ React e senza I/O ([`src/lib/display/engine.ts`](src/lib/display/engine.ts)).
 precedenza; quando non ne arrivano, quelli già passati continuano a girare a
 rotazione, senza mai ripetere due volte di fila lo stesso. La scelta di chi
 rientra non segue un giro fisso: pesca sempre tra i messaggi mostrati **meno
-volte finora** (pareggio casuale) — con una canzone lunga e pochi messaggi è
+volte finora** (pareggio casuale) — con uno spettacolo lungo e pochi messaggi è
 quello che evita che qualcuno se ne veda ripetuto uno molto più degli altri.
 Con un solo messaggio in tutto, quello resta in scena invece di uscire e
 rientrare da solo: sarebbe solo un lampeggio.
 
-Il tempo di permanenza cresce con la lunghezza del messaggio e si comprime
-verso il minimo man mano che la coda si allunga: mostrare alle 23:10 un
-messaggio delle 22:40 è peggio che mostrarlo per meno tempo.
+Il tempo di permanenza è solo il tempo di lettura: cresce con la lunghezza
+del messaggio, tra un minimo e un massimo (`NEXT_PUBLIC_DISPLAY_HOLD_*`), e
+non dipende né dalla coda né dalla durata del brano. Una frase accorciata
+perché ne sono arrivate tante è una frase che nessuno riesce a leggere; se
+ne arrivano più di quante ne passino, escono in ordine dopo. In moderazione
+si vede ogni quanto torna a schermo la stessa frase, da confrontare con il
+proprio spettacolo.
 
 Una conseguenza della rotazione che è costata due righe e vale la pena
 conoscere: quando l'operatore ritira un messaggio, questo viene tolto **anche**
@@ -228,8 +294,10 @@ il driver `memory` non può funzionare (e infatti si rifiuta di partire lì).
    `vercel.json` deve corrispondere, o ogni messaggio inviato dal pubblico
    paga un viaggio in piu' attraverso l'Europa su ognuno dei suoi round trip
    verso il database. Il progetto usa West EU (Ireland) e quindi `dub1`.
-2. Apri *SQL Editor* e incolla tutto
-   [`supabase/migrations/0001_init.sql`](supabase/migrations/0001_init.sql).
+2. Apri *SQL Editor* e incolla, in ordine, ogni file di
+   [`supabase/migrations/`](supabase/migrations/): `0001_init.sql`,
+   `0002_message_source.sql`, `0003_closing_phrase.sql`, `0004_accounts.sql`,
+   `0005_roles.sql`.
 3. In *Project Settings → API* copia URL, `anon key` e `service_role key`.
 4. Scrivi `.env.local`:
 
@@ -241,14 +309,17 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY=ey...
 SUPABASE_SERVICE_ROLE_KEY=ey...
 
 IP_HASH_SALT=$(openssl rand -hex 32)
-ADMIN_PASSWORD=una-frase-breve-solo-per-questa-serata
+ADMIN_PASSWORD=$(openssl rand -hex 32)   # solo diagnostica: /api/health?k=…
 ```
 
 > La `service_role key` scavalca le policy RLS. Non deve **mai** avere il
 > prefisso `NEXT_PUBLIC_`, altrimenti finisce nel bundle del browser.
 
-RLS è attiva su entrambe le tabelle senza alcuna policy: la chiave anon non può
-leggere né scrivere niente. Tutto passa dalle API route.
+RLS è attiva su tutte le tabelle senza alcuna policy: la chiave anon non può
+leggere né scrivere niente. Tutto passa dalle API route. Dalla `0004` anche le
+funzioni SQL sono eseguibili solo dalla service role: senza, la chiave anon
+(che è nel bundle del browser) potrebbe chiamare `insert_message_idempotent`
+saltando filtro e rate limit.
 
 ## Deploy su Vercel
 
@@ -279,10 +350,11 @@ prima persona che scrive quella sera: punta un pinger esterno gratuito
 dell'evento — il cron di Vercel da solo, sul piano Hobby, non arriva a questa
 cadenza.
 
-Genera il QR per la serata:
+Il QR per la serata si scarica da `/admin/settings` (SVG per la stampa, o
+PNG). In alternativa, da terminale:
 
 ```bash
-npm run qr -- --url https://tuo-dominio.vercel.app --out qr.svg
+npm run qr -- --url https://tuo-dominio.vercel.app/e/<slug> --out qr.svg
 ```
 
 ---
@@ -357,13 +429,15 @@ software: è la rete del locale o il portatile che si addormenta.
 
 - [ ] `npm run build` senza errori, deploy fatto e provato
 - [ ] `/api/health` risponde `ok: true` con i driver giusti
-- [ ] QR generato, stampato **e provato** con due telefoni diversi
+- [ ] QR scaricato da `/admin/settings`, stampato **e provato** con due telefoni diversi
+- [ ] Testi dell'evento riletti sul telefono, pagina di conferma compresa
 - [ ] `ADMIN_PASSWORD` e `IP_HASH_SALT` cambiati rispetto ai default
-- [ ] Password admin comunicata (a voce o su carta) a chi modera, non salvata in un link
-- [ ] `npm run offline-demo` rigenerato **dopo** l'ultima modifica a frasi o
-      grafica, e `assets/offline/display-demo.html` copiato sul desktop del
-      portatile del display (e su una chiavetta). Aperto una volta **con il
-      wifi spento** per vedere che parte
+- [ ] Username e password dell'account comunicati (a voce o su carta) a chi modera
+- [ ] Demo offline generata **dopo** l'ultima modifica a frasi o grafica:
+      copia le "Frasi pronte" da `/admin/settings` in un file di testo, poi
+      `npm run offline-demo -- --phrases frasi.txt --name "<nome evento>" --closing "<frase finale>"`.
+      Il file `assets/offline/display-demo.html` va sul desktop del portatile
+      del display (e su una chiavetta), aperto una volta **con il wifi spento**
 
 ### Al soundcheck
 
@@ -371,12 +445,12 @@ software: è la rete del locale o il portatile che si addormenta.
       sul wifi del pubblico
 - [ ] Sospensione e screensaver **disattivati a livello di sistema operativo** —
       la Wake Lock API copre lo schermo, non tutto
-- [ ] `/qr` e `/display` aperti in **due schede**, entrambe a schermo intero:
+- [ ] `/qr/<chiave>` e `/display/<chiave>` aperti in **due schede**, entrambe a schermo intero:
       durante il concerto si passa dall'una all'altra, non si digitano URL al buio
 - [ ] Su `/display`, click su "Entra in scena" e fullscreen verificato
 - [ ] Tasto `X` provato sul display a schermo intero: `X` → demo (pallino
       viola `DEMO`), `X` → di nuovo il display vero
-- [ ] **Finestra di riserva**: `/display?demo=1` aperta in una **seconda
+- [ ] **Finestra di riserva**: `/display/<chiave>?demo=1` aperta in una **seconda
       finestra** del browser (non una scheda della stessa), "Entra in scena",
       fullscreen, e lasciata lì. Una volta caricata non ha più bisogno di rete.
       Riconoscibile da vicino: pallino viola e scritta `DEMO` in basso a sinistra
@@ -423,17 +497,17 @@ software: è la rete del locale o il portatile che si addormenta.
 | Il QR è ancora a schermo e i messaggi non partono | Sei sulla scheda `/qr`: passa a `/display` |
 | Lo schermo non mostra niente e la coda è piena | Nessuno sta moderando in modalità *manuale*: passa ad *assistita* |
 | Lo schermo è fermo, il pallino è rosso | Controlla la rete del display. La coda già scaricata continua comunque |
-| Arrivano troppi messaggi | Alza `RL_SESSION_WINDOW_MS`, oppure lascia fare alla compressione automatica dei tempi |
+| Arrivano troppi messaggi | Alza `RL_SESSION_WINDOW_MS`. Quelli già arrivati escono in ordine, ognuno con il suo tempo di lettura |
 | "Hai già inviato diversi messaggi" a chi non ha scritto niente | Sono più spettatori dietro lo stesso IP dell'operatore. Su Vercel metti `RL_IP_MAX=0` e redeploy: l'ambito si spegne, sessione e circuit breaker restano |
 | Spam da fuori | Accendi Turnstile |
-| Il display vero è bloccato e non riparte (sito giù, Supabase giù, rete giù) | Piano B qui sotto: passa alla finestra `/display?demo=1` già aperta |
+| Il display vero è bloccato e non riparte (sito giù, Supabase giù, rete giù) | Piano B qui sotto: passa alla finestra `/display/<chiave>?demo=1` già aperta |
 
 ### Piano B — modalità demo
 
 Quando il display vero non si riprende da solo in un paio di minuti, non si
 fa diagnosi in scena: si manda a schermo la demo, che fa girare solo le
-frasi pre-scritte (`src/lib/domain/syntheticPhrases.ts`) senza rete, senza
-database e senza moderazione. A schermo è identica al display vero.
+frasi pronte dell'evento (quelle di `/admin/settings`, già dentro la pagina)
+senza rete, senza database e senza moderazione. A schermo è identica al display vero.
 
 1. **Tasto `X` sulla tastiera del portatile del display**: passa alla demo
    nella stessa pagina, senza ricaricare niente e senza uscire dal
@@ -443,9 +517,9 @@ database e senza moderazione. A schermo è identica al display vero.
    il focus: se hai appena usato un'altra finestra, cliccaci sopra prima.
 2. **Finestra pre-caricata** (preparata al soundcheck), se la pagina del
    display vero si è piantata del tutto o l'hai ricaricata mentre il sito era
-   giù: `Cmd+Tab` / `Alt+Tab` sulla finestra `/display?demo=1`.
+   giù: `Cmd+Tab` / `Alt+Tab` sulla finestra `/display/<chiave>?demo=1`.
 3. **Se quella finestra non c'è più** (browser riavviato, portatile
-   ripartito) e il sito risponde: apri `/display?demo=1` e premi "Entra in
+   ripartito) e il sito risponde: apri `/display/<chiave>?demo=1` e premi "Entra in
    scena".
 4. **Se il sito non si carica per niente**: doppio click su
    `display-demo.html` sul desktop (o dalla chiavetta), "Entra in scena". È un
@@ -480,14 +554,18 @@ Decisione da prendere solo dopo il sopralluogo, e lo sapremo settimane prima.
 ```
 src/
 ├─ app/
-│  ├─ page.tsx                 /          pubblico
-│  ├─ qr/page.tsx              /qr        maxischermo: invito
-│  ├─ display/page.tsx         /display   maxischermo: messaggi (?demo=1: solo frasi pre-scritte, senza rete)
-│  ├─ admin/page.tsx           /admin              moderazione: coda
-│  ├─ admin/settings/page.tsx  /admin/settings     modalità, reset, panic
+│  ├─ page.tsx                 /                  home: cos'è, accedi, codice d'invito
+│  ├─ e/[slug]/page.tsx        /e/<slug>          pubblico (ISR) + anteprima social
+│  ├─ qr/[key]/page.tsx        /qr/<chiave>       maxischermo: invito
+│  ├─ display/[key]/page.tsx   /display/<chiave>  maxischermo: messaggi (?demo=1: solo frasi pronte, senza rete)
+│  ├─ admin/page.tsx           /admin             moderazione: solo la coda e un pulsante "Menu" (o "Crea il tuo QR")
+│  ├─ admin/menu/page.tsx      /admin/menu        tutto il resto: link e QR, revisione, impostazioni, account, esci
+│  ├─ admin/settings/page.tsx  /admin/settings    schede: Testi (con anteprime) · Moderazione · Emergenza
+│  ├─ admin/login, signup      accesso e registrazione su invito
 │  └─ api/
-│     ├─ messages/             POST invio · GET feed · seen (telemetria)
-│     ├─ admin/                queue (+heartbeat) · moderate · control · session
+│     ├─ messages/             POST invio (slug) · GET feed (chiave) · seen (chiave)
+│     ├─ display/ready         frasi pronte prima di "Entra in scena"
+│     ├─ admin/                queue (+heartbeat) · moderate · control · session · signup · logout · event
 │     └─ health/               diagnostica e warm-up
 ├─ components/
 │  ├─ audience/                form del pubblico
@@ -497,6 +575,7 @@ src/
 └─ lib/
    ├─ config.ts / config.public.ts    tutti i parametri, un posto solo
    ├─ domain/                  logica pura: zero I/O, zero React, 100% testata
+   ├─ auth/                    hash scrypt delle password, token di sessione
    ├─ db/                      memory.ts · supabase.ts dietro un'interfaccia
    ├─ display/                 engine (reducer puro) · stream · tempi
    ├─ realtime/                transport (browser) · publish (server)
@@ -514,12 +593,13 @@ posto che sa cosa sia Supabase. I componenti non fanno mai I/O diretto.
 ```bash
 npm run dev         # sviluppo
 npm run build       # build di produzione
-npm test            # 134 test
+npm test            # 165 test
 npm run typecheck   # TypeScript strict
 npm run lint
-npm run burst       # prova di carico da guardare a schermo
+npm run burst       # prova di carico da guardare a schermo (--event <slug>)
 npm run qr          # genera il QR
-npm run offline-demo  # display demo in un unico HTML offline (assets/offline/)
+npm run offline-demo  # display demo in un unico HTML offline (--phrases file.txt)
+npm run accounts    # inviti, reset password, sospensioni
 ```
 
 ---

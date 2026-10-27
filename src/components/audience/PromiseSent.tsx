@@ -2,10 +2,12 @@
 
 import { useEffect, useRef, useState } from "react";
 
+import type { EventCopy } from "@/lib/domain/eventCopy";
+
 /**
  * Schermata di conferma dopo l'invio.
  *
- * L'immagine e' quella di un sasso nell'acqua: la promessa si accende al
+ * L'immagine e' quella di un sasso nell'acqua: il messaggio si accende al
  * centro e le onde partono verso l'esterno, mentre qualche scintilla sale
  * come le luci in una sala da concerto. Tutto e' trasformazione e opacita',
  * niente filtri su superfici grandi: deve restare fluido anche su un telefono
@@ -14,8 +16,6 @@ import { useEffect, useRef, useState } from "react";
  * Con `prefers-reduced-motion` la regola globale in globals.css porta ogni
  * animazione al fotogramma finale: resta il testo, fermo e leggibile.
  */
-
-const HEADLINE = "Ogni grande cambiamento comincia così.".split(" ");
 
 /**
  * Scintille fisse, non casuali: `Math.random()` durante il render non e'
@@ -35,12 +35,15 @@ const EMBERS = [
 ];
 
 interface PromiseSentProps {
+  copy: Pick<EventCopy, "thanksEyebrow" | "thanksTitle" | "thanksBody" | "writeAnotherLabel">;
   /** Secondi prima che il server accetti il prossimo messaggio. */
   cooldownSeconds: number;
   onWriteAnother: () => void;
 }
 
-export function PromiseSent({ cooldownSeconds, onWriteAnother }: PromiseSentProps) {
+export function PromiseSent({ copy, cooldownSeconds, onWriteAnother }: PromiseSentProps) {
+  // Il titolo entra una parola alla volta: ogni parola ha il suo ritardo.
+  const headline = copy.thanksTitle.split(" ");
   const [secondsLeft, setSecondsLeft] = useState(cooldownSeconds);
   const deadline = useRef(0);
   const coolingDown = secondsLeft > 0;
@@ -86,7 +89,7 @@ export function PromiseSent({ cooldownSeconds, onWriteAnother }: PromiseSentProp
         ))}
       </div>
 
-      {/* La promessa che si accende, e le onde che porta nel mondo. */}
+      {/* Il messaggio che si accende, e le onde che porta nella sala. */}
       <div aria-hidden className="relative grid size-28 place-items-center">
         {[0.3, 1.5, 2.7].map((delay) => (
           <span
@@ -116,31 +119,34 @@ export function PromiseSent({ cooldownSeconds, onWriteAnother }: PromiseSentProp
       </div>
 
       <div className="relative space-y-4">
-        <p
-          className="animate-reveal text-xs font-medium uppercase tracking-[0.3em] text-accent"
-          style={{ animationDelay: "0.6s" }}
-        >
-          Promessa fatta
-        </p>
+        {copy.thanksEyebrow && (
+          <p
+            className="animate-reveal text-xs font-medium uppercase tracking-[0.3em] text-accent"
+            style={{ animationDelay: "0.6s" }}
+          >
+            {copy.thanksEyebrow}
+          </p>
+        )}
         <h2 className="text-3xl font-semibold tracking-tight text-balance">
-          {HEADLINE.map((word, i) => (
+          {headline.map((word, i) => (
             <span
               key={i}
               className="animate-reveal inline-block"
               style={{ animationDelay: `${0.85 + i * 0.12}s` }}
             >
               {word}
-              {i < HEADLINE.length - 1 && " "}
+              {i < headline.length - 1 && " "}
             </span>
           ))}
         </h2>
-        <p
-          className="animate-reveal mx-auto max-w-sm text-balance text-ink-dim"
-          style={{ animationDelay: "1.8s" }}
-        >
-          Presto la leggerà tutta la sala, sul maxischermo, durante Man in the
-          Mirror. Ora mantienila: è da qui che il cambiamento comincia.
-        </p>
+        {copy.thanksBody && (
+          <p
+            className="animate-reveal mx-auto max-w-sm whitespace-pre-line text-balance text-ink-dim"
+            style={{ animationDelay: "1.8s" }}
+          >
+            {copy.thanksBody}
+          </p>
+        )}
       </div>
 
       <div className="animate-reveal relative w-full max-w-xs" style={{ animationDelay: "2.3s" }}>
@@ -160,9 +166,7 @@ export function PromiseSent({ cooldownSeconds, onWriteAnother }: PromiseSentProp
             />
           )}
           <span className="relative tabular-nums">
-            {coolingDown
-              ? `Puoi farne un'altra tra ${secondsLeft} s`
-              : "Fai un'altra promessa"}
+            {coolingDown ? `Di nuovo tra ${secondsLeft} s` : copy.writeAnotherLabel}
           </span>
         </button>
       </div>

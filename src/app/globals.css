@@ -64,7 +64,7 @@
   }
 }
 
-/* --- Conferma della promessa (PromiseSent.tsx) ----------------------
+/* --- Conferma dell'invio (PromiseSent.tsx) ----------------------
    Solo transform e opacita': devono girare fluide su qualunque telefono. */
 
 /* Il bagliore di fondo si apre una volta, poi respira con `glow`.
@@ -88,7 +88,7 @@
   }
 }
 
-/* La promessa si accende: da un punto di luce a sfera, con un piccolo
+/* Il messaggio si accende: da un punto di luce a sfera, con un piccolo
    rimbalzo. E' il momento che deve farsi notare piu' di ogni altro. */
 @keyframes ignite {
   from {
@@ -105,7 +105,7 @@
   }
 }
 
-/* Onde nell'acqua: partono dalla promessa e si perdono verso l'esterno.
+/* Onde nell'acqua: partono dal messaggio e si perdono verso l'esterno.
    Finiscono a opacita' 0, quindi con il movimento ridotto spariscono.
    Sei giri e poi basta (anche le scintille si fermano dopo tre): chi tiene
    il telefono acceso in tasca non deve pagarle in batteria per tutta la

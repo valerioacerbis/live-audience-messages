@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 
 import { serverConfig } from "../config";
 import { shouldAutoRelease } from "../domain/policy";
-import type { EventRecord, MessageRecord, MessageStatus } from "../domain/types";
+import type { EventRecord, MessageRecord, MessageStatus, UserRecord } from "../domain/types";
 import type { NewMessage, RateLimitQuery, Repository } from "./types";
 
 /**
@@ -17,31 +17,77 @@ import type { NewMessage, RateLimitQuery, Repository } from "./types";
  * di riserva offline se al locale non ci fosse rete.
  */
 
+interface SessionRow {
+  tokenHash: string;
+  userId: string;
+  expiresAt: string;
+}
+
+interface InviteRow {
+  codeHash: string;
+  usedAt: string | null;
+  usedBy: string | null;
+}
+
 interface Snapshot {
   events: EventRecord[];
   messages: MessageRecord[];
+  users: UserRecord[];
+  sessions: SessionRow[];
+  invites: InviteRow[];
 }
 
-const EMPTY: Snapshot = { events: [], messages: [] };
+function empty(): Snapshot {
+  return { events: [], messages: [], users: [], sessions: [], invites: [] };
+}
 
-let snapshot: Snapshot | null = null;
-/** Le scritture sono serializzate: niente race sul file. */
-let writeChain: Promise<void> = Promise.resolve();
+/**
+ * Stato del processo, appeso a `globalThis` e non a variabili del modulo.
+ *
+ * Next carica questo modulo piu' volte nello stesso processo: una copia per
+ * le pagine (Server Components), una per le route API. Con lo stato nel
+ * modulo ognuna avrebbe la sua istantanea del file, e una pagina non
+ * vedrebbe l'evento appena creato da una route. `globalThis` e' uno solo.
+ */
+interface MemoryState {
+  snapshot: Snapshot | null;
+  /** Le scritture sono serializzate: niente race sul file. */
+  writeChain: Promise<void>;
+}
+
+const state: MemoryState = ((globalThis as { __lamMemoryDb?: MemoryState }).__lamMemoryDb ??= {
+  snapshot: null,
+  writeChain: Promise.resolve(),
+});
 
 async function load(): Promise<Snapshot> {
-  if (snapshot) return snapshot;
+  if (state.snapshot) return state.snapshot;
   try {
     const raw = await readFile(serverConfig.db.memoryFile, "utf8");
     const parsed = JSON.parse(raw) as Partial<Snapshot>;
-    snapshot = { events: parsed.events ?? [], messages: parsed.messages ?? [] };
+    state.snapshot = {
+      // Un file scritto prima degli account non ha questi campi: gli eventi
+      // ricevono una chiave del display e testi vuoti invece di rompersi.
+      events: (parsed.events ?? []).map((e) => ({
+        ...e,
+        ownerId: e.ownerId ?? null,
+        displayKey: e.displayKey ?? randomUUID().replaceAll("-", ""),
+        copy: e.copy ?? {},
+      })),
+      messages: parsed.messages ?? [],
+      users: (parsed.users ?? []).map((u) => ({ ...u, role: u.role ?? "organizer" })),
+      sessions: parsed.sessions ?? [],
+      invites: parsed.invites ?? [],
+    };
   } catch {
-    snapshot = { ...EMPTY };
+    state.snapshot = empty();
   }
-  return snapshot;
+  return state.snapshot;
 }
 
 function persist(): Promise<void> {
-  writeChain = writeChain.then(async () => {
+  state.writeChain = state.writeChain.then(async () => {
+    const snapshot = state.snapshot;
     if (!snapshot) return;
     const path = serverConfig.db.memoryFile;
     await mkdir(dirname(path), { recursive: true });
@@ -50,7 +96,7 @@ function persist(): Promise<void> {
     await writeFile(tmp, JSON.stringify(snapshot, null, 2), "utf8");
     await rename(tmp, path);
   });
-  return writeChain;
+  return state.writeChain;
 }
 
 function clone<T>(value: T): T {
@@ -59,22 +105,150 @@ function clone<T>(value: T): T {
 
 export function createMemoryRepository(): Repository {
   return {
+    async ping() {
+      await load();
+    },
+
+    async getUserByUsername(username) {
+      const db = await load();
+      return clone(db.users.find((u) => u.username === username) ?? null);
+    },
+
+    async redeemInvite({ codeHash, username, passwordHash }) {
+      const db = await load();
+      const invite = db.invites.find((i) => i.codeHash === codeHash && !i.usedAt);
+      if (!invite) return { ok: false, reason: "invalid_invite" };
+      if (db.users.some((u) => u.username === username)) {
+        return { ok: false, reason: "username_taken" };
+      }
+
+      const user: UserRecord = {
+        id: randomUUID(),
+        role: "organizer",
+        username,
+        passwordHash,
+        createdAt: new Date().toISOString(),
+        disabledAt: null,
+      };
+      db.users.push(user);
+      invite.usedAt = user.createdAt;
+      invite.usedBy = user.id;
+      await persist();
+      return { ok: true, user: clone(user) };
+    },
+
+    async createInvite(codeHash) {
+      const db = await load();
+      db.invites.push({ codeHash, usedAt: null, usedBy: null });
+      await persist();
+    },
+
+    async setPasswordHash(userId, passwordHash) {
+      const db = await load();
+      const user = db.users.find((u) => u.id === userId);
+      if (user) {
+        user.passwordHash = passwordHash;
+        await persist();
+      }
+    },
+
+    async setUserRole(userId, role) {
+      const db = await load();
+      const user = db.users.find((u) => u.id === userId);
+      if (user) {
+        user.role = role;
+        await persist();
+      }
+    },
+
+    async getUserById(userId) {
+      const db = await load();
+      return clone(db.users.find((u) => u.id === userId) ?? null);
+    },
+
+    async listUsers() {
+      const db = await load();
+      return db.users
+        .slice()
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+        .map((user) => {
+          const event = db.events.find((e) => e.ownerId === user.id);
+          return {
+            user: clone(user),
+            event: event ? { name: event.name, slug: event.slug } : null,
+          };
+        });
+    },
+
+    async setUserDisabled(userId, at) {
+      const db = await load();
+      const user = db.users.find((u) => u.id === userId);
+      if (user) {
+        user.disabledAt = at;
+        await persist();
+      }
+    },
+
+    async createSession({ tokenHash, userId, expiresAt }) {
+      const db = await load();
+      db.sessions.push({ tokenHash, userId, expiresAt });
+      await persist();
+    },
+
+    async getSessionUser(tokenHash, now) {
+      const db = await load();
+      const session = db.sessions.find((s) => s.tokenHash === tokenHash);
+      if (!session || session.expiresAt <= now) return null;
+      const user = db.users.find((u) => u.id === session.userId);
+      if (!user || user.disabledAt) return null;
+      return clone(user);
+    },
+
+    async deleteSession(tokenHash) {
+      const db = await load();
+      db.sessions = db.sessions.filter((s) => s.tokenHash !== tokenHash);
+      await persist();
+    },
+
+    async deleteUserSessions(userId) {
+      const db = await load();
+      db.sessions = db.sessions.filter((s) => s.userId !== userId);
+      await persist();
+    },
+
     async getEvent(slug) {
       const db = await load();
       return clone(db.events.find((e) => e.slug === slug) ?? null);
     },
 
-    async ensureEvent(slug, name, mode) {
+    async getEventByDisplayKey(displayKey) {
       const db = await load();
-      const existing = db.events.find((e) => e.slug === slug);
-      if (existing) return clone(existing);
+      return clone(db.events.find((e) => e.displayKey === displayKey) ?? null);
+    },
+
+    async getEventByOwner(ownerId) {
+      const db = await load();
+      return clone(db.events.find((e) => e.ownerId === ownerId) ?? null);
+    },
+
+    async createEvent(input) {
+      const db = await load();
+      if (db.events.some((e) => e.ownerId === input.ownerId)) {
+        return { ok: false, reason: "owner_has_event" };
+      }
+      if (db.events.some((e) => e.slug === input.slug)) {
+        return { ok: false, reason: "slug_taken" };
+      }
 
       const event: EventRecord = {
         id: randomUUID(),
-        slug,
-        name,
+        slug: input.slug,
+        name: input.name,
+        ownerId: input.ownerId,
+        displayKey: input.displayKey,
+        copy: {},
         status: "live",
-        moderationMode: mode,
+        moderationMode: input.moderationMode,
         closingPhrase: null,
         operatorLastSeenAt: null,
         clearedAt: null,
@@ -83,7 +257,26 @@ export function createMemoryRepository(): Repository {
       };
       db.events.push(event);
       await persist();
-      return clone(event);
+      return { ok: true, event: clone(event) };
+    },
+
+    async setEventOwner(eventId, ownerId) {
+      const db = await load();
+      const event = db.events.find((e) => e.id === eventId);
+      if (event) {
+        event.ownerId = ownerId;
+        await persist();
+      }
+    },
+
+    async setEventTexts(eventId, { name, copy }) {
+      const db = await load();
+      const event = db.events.find((e) => e.id === eventId);
+      if (event) {
+        event.name = name;
+        event.copy = structuredClone(copy);
+        await persist();
+      }
     },
 
     async setModerationMode(eventId, mode) {
@@ -220,9 +413,9 @@ export function createMemoryRepository(): Repository {
         .map((m) => m.body);
     },
 
-    async moderate({ id, action, by, at, releasedAt }) {
+    async moderate({ eventId, id, action, by, at, releasedAt }) {
       const db = await load();
-      const message = db.messages.find((m) => m.id === id);
+      const message = db.messages.find((m) => m.id === id && m.eventId === eventId);
       if (!message) return null;
 
       if (action === "approve") {
@@ -240,13 +433,13 @@ export function createMemoryRepository(): Repository {
       return clone(message);
     },
 
-    async markDisplayed(ids, at) {
+    async markDisplayed(eventId, ids, at) {
       if (ids.length === 0) return;
       const db = await load();
       const wanted = new Set(ids);
       let touched = false;
       for (const message of db.messages) {
-        if (wanted.has(message.id) && !message.displayedAt) {
+        if (message.eventId === eventId && wanted.has(message.id) && !message.displayedAt) {
           message.displayedAt = at;
           touched = true;
         }
@@ -322,5 +515,5 @@ export function createMemoryRepository(): Repository {
 
 /** Solo per i test: azzera lo stato in memoria. */
 export function __resetMemoryRepository(): void {
-  snapshot = { ...EMPTY, events: [], messages: [] };
+  state.snapshot = empty();
 }

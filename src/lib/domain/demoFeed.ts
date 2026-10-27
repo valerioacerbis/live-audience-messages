@@ -1,11 +1,11 @@
-import { SYNTHETIC_PHRASES } from "./syntheticPhrases";
+import type { FillerPhrase } from "./eventCopy";
 import type { PublicMessage } from "./types";
 
 /**
  * Feed della modalita' demo di `/display` (`?demo=1`) e del file HTML offline.
  *
  * E' il paracadute per quando il sito vero non risponde: le frasi
- * pre-scritte, gia' pronte nel codice della pagina, date al motore del
+ * pre-scritte dell'evento, gia' dentro l'HTML della pagina, date al motore del
  * display come se fossero arrivate dal server. Nessun database, nessuna API,
  * nessuna moderazione: una volta caricata la pagina, gira anche senza rete.
  *
@@ -15,8 +15,8 @@ import type { PublicMessage } from "./types";
  */
 const DEMO_EPOCH = Date.UTC(2026, 0, 1);
 
-export function demoMessages(): PublicMessage[] {
-  return SYNTHETIC_PHRASES.map((phrase, index) => {
+export function demoMessages(phrases: readonly FillerPhrase[]): PublicMessage[] {
+  return phrases.map((phrase, index) => {
     const at = new Date(DEMO_EPOCH + index * 1000).toISOString();
     return {
       id: `demo-${index}`,

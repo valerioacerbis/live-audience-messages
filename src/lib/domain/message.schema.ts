@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { publicConfig } from "../config.public";
+import { DISPLAY_KEY_PATTERN, EVENT_SLUG_PATTERN } from "./account";
 import { countGraphemes, hasLetters, sanitizeName, sanitizeText } from "./sanitize";
 
 /**
@@ -10,10 +11,8 @@ import { countGraphemes, hasLetters, sanitizeName, sanitizeText } from "./saniti
  * da zero: il client non e' mai autorevole.
  */
 
-const SLUG = /^[a-z0-9][a-z0-9-]{0,63}$/;
-
 export const createMessageSchema = z.object({
-  eventSlug: z.string().regex(SLUG, "slug evento non valido"),
+  eventSlug: z.string().regex(EVENT_SLUG_PATTERN, "slug evento non valido"),
   body: z.string().max(4000),
   name: z.string().max(200).nullish(),
   /** Chiave di idempotenza generata dal client: salva dai doppi invii. */
@@ -35,7 +34,11 @@ export const createMessageSchema = z.object({
 export type CreateMessageInput = z.infer<typeof createMessageSchema>;
 
 export const messagesQuerySchema = z.object({
-  eventSlug: z.string().regex(SLUG).default(publicConfig.event.slug),
+  /**
+   * Chiave segreta del display, non lo slug pubblico: il feed lo legge solo
+   * chi ha il link di /display (lo slug sta stampato su ogni QR).
+   */
+  key: z.string().regex(DISPLAY_KEY_PATTERN),
   /**
    * Cursore: ISO timestamp di `releasedAt`. Con `offset: true` perche' il
    * driver Supabase restituisce i timestamptz come "+00:00", non come "Z" —

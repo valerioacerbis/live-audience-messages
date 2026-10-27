@@ -3,6 +3,7 @@
 import { useEffect, useReducer } from "react";
 
 import { demoMessages } from "../domain/demoFeed";
+import type { FillerPhrase } from "../domain/eventCopy";
 import { displayReducer, initialDisplayState, type DisplayState } from "./engine";
 import { useDisplayClock } from "./useDisplayClock";
 
@@ -16,8 +17,11 @@ import { useDisplayClock } from "./useDisplayClock";
  * aperto nello stesso browser). Un test verifica che da qui non parta
  * nessuna richiesta di rete.
  */
-export function useDemoEngine(): DisplayState {
-  const [state, dispatch] = useReducer(displayReducer, undefined, initialDisplayState);
+export function useDemoEngine(
+  phrases: readonly FillerPhrase[],
+  closingPhrase: string,
+): DisplayState {
+  const [state, dispatch] = useReducer(displayReducer, closingPhrase, initialDisplayState);
 
   // Le frasi entrano direttamente nella rotazione, non nella coda dei nuovi:
   // 40 arrivi insieme sarebbero letti come un'ondata e il motore
@@ -25,8 +29,8 @@ export function useDemoEngine(): DisplayState {
   // questo (storico pieno, coda vuota) e, senza nessun ingest dal server che
   // lo corregga, resta cosi' per tutta la sessione.
   useEffect(() => {
-    dispatch({ type: "restoreCache", messages: demoMessages(), now: Date.now() });
-  }, []);
+    dispatch({ type: "restoreCache", messages: demoMessages(phrases), now: Date.now() });
+  }, [phrases]);
 
   useDisplayClock(dispatch);
 

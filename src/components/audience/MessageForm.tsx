@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { publicConfig } from "@/lib/config.public";
+import type { EventCopy } from "@/lib/domain/eventCopy";
 import { countGraphemes } from "@/lib/domain/sanitize";
 
 import { PromiseSent } from "./PromiseSent";
@@ -18,7 +19,7 @@ import { PromiseSent } from "./PromiseSent";
  */
 
 const SESSION_KEY = "lam:session";
-const { limits, event, submitTimeoutMs } = publicConfig;
+const { limits, submitTimeoutMs } = publicConfig;
 
 function getSessionId(): string {
   try {
@@ -39,16 +40,21 @@ function getSessionId(): string {
 type Phase = "writing" | "sending" | "sent" | "error";
 
 interface MessageFormProps {
+  /** Slug pubblico dell'evento, quello nell'URL del QR. */
+  eventSlug: string;
+  /** Testi dell'evento, gia' risolti ai default dal server. */
+  copy: Omit<EventCopy, "fillerPhrases">;
   /**
-   * Intestazione (logo, nome evento, frase) passata dal Server Component
-   * padre: resta renderizzata li', zero JS in piu' per mostrarla. Qui viene
-   * solo nascosta quando il messaggio e' stato inviato, cosi' l'attenzione
-   * va tutta sulla conferma invece che restare divisa con logo e copy sopra.
+   * Intestazione (nome evento, titolo, descrizione) passata dal Server
+   * Component padre: resta renderizzata li', zero JS in piu' per mostrarla.
+   * Qui viene solo nascosta quando il messaggio e' stato inviato, cosi'
+   * l'attenzione va tutta sulla conferma invece che restare divisa con
+   * l'intestazione sopra.
    */
   children?: React.ReactNode;
 }
 
-export function MessageForm({ children }: MessageFormProps) {
+export function MessageForm({ eventSlug, copy, children }: MessageFormProps) {
   const [body, setBody] = useState("");
   const [name, setName] = useState("");
   const [phase, setPhase] = useState<Phase>("writing");
@@ -96,7 +102,7 @@ export function MessageForm({ children }: MessageFormProps) {
         // non cambia, quindi se in realta' era arrivata non nasce un doppione.
         signal: AbortSignal.timeout(submitTimeoutMs),
         body: JSON.stringify({
-          eventSlug: event.slug,
+          eventSlug,
           body,
           name: name.trim() || null,
           clientMsgId: clientMsgId.current,
@@ -139,11 +145,17 @@ export function MessageForm({ children }: MessageFormProps) {
   }
 
   if (phase === "sent") {
-    // Niente logo/nome evento/frase qui: quando il messaggio e' partito,
+    // Niente nome evento/titolo qui: quando il messaggio e' partito,
     // l'attenzione deve andare tutta alla conferma, non essere condivisa
     // con l'intestazione della pagina (che il padre passa come children,
     // e che quindi semplicemente non viene renderizzata in questo ramo).
-    return <PromiseSent cooldownSeconds={cooldownSeconds} onWriteAnother={writeAnother} />;
+    return (
+      <PromiseSent
+        copy={copy}
+        cooldownSeconds={cooldownSeconds}
+        onWriteAnother={writeAnother}
+      />
+    );
   }
 
   return (
@@ -157,8 +169,8 @@ export function MessageForm({ children }: MessageFormProps) {
             rows={4}
             autoFocus
             enterKeyHint="done"
-            placeholder="Es. Da stasera scelgo di essere presente per chi amo davvero."
-            aria-label="La tua promessa"
+            placeholder={copy.messagePlaceholder}
+            aria-label={copy.messageLabel}
             className="w-full resize-none rounded-2xl border border-line bg-surface-raised px-4 py-4 text-lg leading-relaxed text-ink outline-none transition placeholder:text-ink-faint focus:border-accent/60"
           />
           <div className="flex justify-end">
@@ -175,8 +187,8 @@ export function MessageForm({ children }: MessageFormProps) {
           value={name}
           onChange={(e) => setName(e.target.value)}
           maxLength={limits.nameMaxLength}
-          placeholder="Il tuo nome (facoltativo)"
-          aria-label="Il tuo nome, facoltativo"
+          placeholder={copy.namePlaceholder}
+          aria-label={copy.namePlaceholder}
           className="w-full rounded-2xl border border-line bg-surface-raised px-4 py-3.5 text-base text-ink outline-none transition placeholder:text-ink-faint focus:border-accent/60"
         />
 
@@ -207,13 +219,12 @@ export function MessageForm({ children }: MessageFormProps) {
           disabled={!canSend}
           className="rounded-2xl bg-accent px-6 py-4 text-lg font-semibold text-black transition active:scale-98 disabled:cursor-not-allowed disabled:bg-line disabled:text-ink-faint"
         >
-          {phase === "sending" ? "Invio..." : "Invia"}
+          {phase === "sending" ? "Invio..." : copy.submitLabel}
         </button>
 
-        <p className="text-center text-xs text-ink-faint">
-          ✨ Potrà ispirare tutta la sala. Potrebbe essere letta da un
-          moderatore prima di comparire.
-        </p>
+        {copy.footnote && (
+          <p className="text-center text-xs text-ink-faint">{copy.footnote}</p>
+        )}
       </form>
     </>
   );

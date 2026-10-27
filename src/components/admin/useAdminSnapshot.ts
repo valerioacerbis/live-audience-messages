@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { publicConfig } from "@/lib/config.public";
 import type { ModerationMessage, ModerationMode } from "@/lib/domain/types";
 
 /**
@@ -26,6 +25,8 @@ export interface AdminSnapshot {
   pending: ModerationMessage[];
   stats: { total: number; approved: number; pending: number; rejected: number; rotating: number };
   syntheticAvailable: number;
+  /** Quante frasi pronte ha l'evento in tutto: zero = mai scritte. */
+  syntheticTotal: number;
 }
 
 const POLL_MS = 3000;
@@ -46,15 +47,19 @@ export function useAdminSnapshot() {
       headers: { "Content-Type": "application/json", ...init?.headers },
       cache: "no-store",
     });
+    // Sessione scaduta o chiusa da un'altra parte: inutile insistere col
+    // polling, si torna al login.
+    if (response.status === 401) {
+      window.location.replace("/admin/login");
+      throw new Error("HTTP 401");
+    }
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     return response.json();
   }, []);
 
   const refresh = useCallback(async () => {
     try {
-      const data = (await call(
-        `/api/admin/queue?eventSlug=${publicConfig.event.slug}`,
-      )) as AdminSnapshot;
+      const data = (await call("/api/admin/queue")) as AdminSnapshot;
       setSnapshot({
         ...data,
         pending: data.pending.filter((m) => !confirmed.current.has(m.id)),

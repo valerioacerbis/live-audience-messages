@@ -3,24 +3,33 @@ import { join } from "node:path";
 
 import { ImageResponse } from "next/og";
 
+import { EVENT_SLUG_PATTERN } from "@/lib/domain/account";
+import { eventCopy, findEventBySlug } from "@/lib/service/messages";
+
 /**
  * Anteprima quando qualcuno condivide il link (WhatsApp, Instagram, Telegram).
  *
- * Generata una volta a build time e poi servita come file statico: nessun
- * costo per richiesta la sera del concerto. Riprende la sfera e le onde della
- * schermata di conferma, cosi' chi apre il link riconosce subito la pagina.
+ * Una per evento, con il suo nome e il suo titolo, e in cache come la pagina:
+ * nessun costo per richiesta la sera del concerto. Riprende la sfera e le
+ * onde della schermata di conferma, cosi' chi apre il link riconosce subito
+ * la pagina.
  *
  * Font in TTF dentro `assets/fonts/`: il generatore non legge il woff2, e
  * scaricarlo a build time farebbe dipendere il deploy dalla rete.
  */
 
-export const alt = "Smooth Criminals — Fai una promessa. Cambia il mondo.";
+export const alt = "Anteprima dell'evento";
+export const revalidate = 300;
 export const size = { width: 1200, height: 630 };
 export const contentType = "image/png";
 
 const ACCENT = "#f97316";
 
-export default async function OpengraphImage() {
+export default async function OpengraphImage(props: { params: Promise<{ slug: string }> }) {
+  const { slug } = await props.params;
+  const event = EVENT_SLUG_PATTERN.test(slug) ? await findEventBySlug(slug) : null;
+  const copy = event ? eventCopy(event) : null;
+
   const [semiBold, regular] = await Promise.all([
     readFile(join(process.cwd(), "assets/fonts/Inter-SemiBold.ttf")),
     readFile(join(process.cwd(), "assets/fonts/Inter-Regular.ttf")),
@@ -51,7 +60,7 @@ export default async function OpengraphImage() {
               textTransform: "uppercase",
             }}
           >
-            Smooth Criminals
+            {event?.name ?? ""}
           </div>
           <div
             style={{
@@ -63,14 +72,26 @@ export default async function OpengraphImage() {
               color: "#f5f5f4",
             }}
           >
-            Fai una promessa. Cambia il mondo.
+            {copy?.title ?? ""}
           </div>
-          <div style={{ marginTop: 32, fontSize: 32, lineHeight: 1.35, color: "#a8a29e" }}>
-            Cosa sei disposto a fare, da oggi, per rendere il mondo un posto migliore?
-          </div>
+          {copy?.description && (
+            <div
+              style={{
+                marginTop: 32,
+                fontSize: 32,
+                lineHeight: 1.35,
+                color: "#a8a29e",
+                // Una descrizione lunga non deve uscire dall'immagine.
+                maxHeight: 175,
+                overflow: "hidden",
+              }}
+            >
+              {copy.description}
+            </div>
+          )}
         </div>
 
-        {/* La sfera della promessa, con le onde che si allargano. */}
+        {/* La sfera del messaggio, con le onde che si allargano. */}
         <div
           style={{
             flex: 1,

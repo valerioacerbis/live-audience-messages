@@ -2,11 +2,16 @@
  * Genera la modalita' demo del display come UN SOLO file HTML, da aprire
  * dal disco del portatile senza rete e senza server.
  *
- *   npm run offline-demo
- *   npm run offline-demo -- --out ~/Desktop/display-demo.html
+ *   npm run offline-demo -- --phrases frasi.txt --name "Tributo a Vasco" \
+ *     --closing "Grazie a tutti" --out ~/Desktop/display-demo.html
+ *
+ * `frasi.txt` e' lo stesso formato del campo "Frasi pronte" in
+ * /admin/settings (una per riga, nome facoltativo dopo `|`): basta copiarlo
+ * da li'. Lo script non legge il database apposta: gira anche senza rete e
+ * senza credenziali, ed e' proprio il caso per cui esiste.
  *
  * E' l'ultima riserva, per il caso in cui non si riesce nemmeno a caricare
- * `/display?demo=1` (Vercel irraggiungibile, rete del locale assente, e la
+ * `/display/<chiave>?demo=1` (Vercel irraggiungibile, rete del locale assente, e la
  * finestra pre-caricata persa per un riavvio). Dentro c'e' tutto: gli stessi
  * componenti React del display, il CSS di Tailwind compilato, il font Inter
  * in base64. Nessuna richiesta verso l'esterno.
@@ -21,6 +26,8 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 
 import { loadEnvConfig } from "@next/env";
+
+import { parseFillerPhrases } from "../src/lib/domain/eventCopy";
 import tailwind from "@tailwindcss/postcss";
 import { build } from "esbuild";
 import postcss from "postcss";
@@ -90,7 +97,17 @@ async function compileCss(): Promise<string> {
 
 async function main(): Promise<void> {
   const out = resolve(arg("out", resolve(ROOT, "assets/offline/display-demo.html")));
+  const phrasesFile = arg("phrases", "");
+  if (!phrasesFile) {
+    console.error("Manca --phrases <file>: le frasi da far girare, una per riga.");
+    process.exit(1);
+  }
   const env = publicEnv();
+  const data = {
+    name: arg("name", ""),
+    closingPhrase: arg("closing", env.NEXT_PUBLIC_CLOSING_PHRASE ?? "Grazie a tutti"),
+    phrases: parseFillerPhrases(await readFile(resolve(phrasesFile), "utf8")),
+  };
 
   const [script, css] = await Promise.all([bundleScript(env), compileCss()]);
 
@@ -105,6 +122,7 @@ async function main(): Promise<void> {
 </head>
 <body class="min-h-dvh bg-stage text-ink antialiased">
 <div id="root"></div>
+<script>window.__LAM_DEMO__ = ${JSON.stringify(data).replaceAll("<", "\\u003c")};</script>
 <script>${script}</script>
 </body>
 </html>
@@ -115,6 +133,7 @@ async function main(): Promise<void> {
 
   const displayEnv = Object.entries(env).filter(([key]) => key.startsWith("NEXT_PUBLIC_"));
   console.log(`Demo offline scritta in ${out} (${Math.round(html.length / 1024)} KB)`);
+  console.log(`${data.phrases.length} frasi, evento "${data.name}", chiusura "${data.closingPhrase}"`);
   console.log(
     displayEnv.length
       ? `Variabili pubbliche incluse:\n${displayEnv.map(([k, v]) => `  ${k}=${v}`).join("\n")}`

@@ -2,8 +2,6 @@
 
 import { useEffect, useState } from "react";
 
-import { publicConfig } from "@/lib/config.public";
-
 /**
  * Pagina dell'invito: solo il QR, a tutto schermo.
  *
@@ -15,8 +13,19 @@ import { publicConfig } from "@/lib/config.public";
  * Nel frattempo i messaggi si accumulano lato server: quando si passa a
  * `/display`, la prima richiesta restituisce l'arretrato e parte tutto.
  */
-export function QrScreen() {
-  const code = useQrCode();
+export function QrScreen({
+  eventName,
+  publicPath,
+  title,
+  subtitle,
+}: Readonly<{
+  eventName: string;
+  /** `/e/<slug>`: la pagina del pubblico, quella dentro il QR. */
+  publicPath: string;
+  title: string;
+  subtitle: string;
+}>) {
+  const code = useQrCode(publicPath);
 
   return (
     <main className="stage relative grid h-dvh w-full place-items-center bg-stage">
@@ -32,14 +41,14 @@ export function QrScreen() {
       <div className="animate-enter relative flex flex-col items-center gap-[4vh] text-center">
         <div className="space-y-[1.5vh]">
           <p className="text-[clamp(0.75rem,1.1vw,1.1rem)] font-medium uppercase tracking-[0.35em] text-accent">
-            {publicConfig.event.name}
+            {eventName}
           </p>
           <p className="text-[clamp(2rem,4.5vw,5.5rem)] font-semibold leading-tight tracking-tight text-ink">
-            Il cambiamento comincia da te
+            {title}
           </p>
-          <p className="text-[clamp(1rem,1.8vw,2rem)] font-light text-ink-dim">
-            Inquadra il codice e lascia la tua promessa
-          </p>
+          {subtitle && (
+            <p className="text-[clamp(1rem,1.8vw,2rem)] font-light text-ink-dim">{subtitle}</p>
+          )}
         </div>
 
         <div
@@ -66,18 +75,14 @@ interface QrCode {
  * L'URL viene dedotto da `window.location`, cosi' funziona identico in locale,
  * in rete locale e in produzione senza configurare niente.
  */
-function useQrCode(): QrCode | null {
+function useQrCode(publicPath: string): QrCode | null {
   const [code, setCode] = useState<QrCode | null>(null);
 
   useEffect(() => {
     let cancelled = false;
 
     const build = async () => {
-      const target = new URL("/", window.location.origin);
-      if (publicConfig.event.slug !== "default") {
-        target.searchParams.set("e", publicConfig.event.slug);
-      }
-      const url = target.toString();
+      const url = new URL(publicPath, window.location.origin).toString();
 
       // Import dinamico: il generatore non pesa sul bundle iniziale.
       const QRCode = await import("qrcode");
@@ -102,7 +107,7 @@ function useQrCode(): QrCode | null {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [publicPath]);
 
   return code;
 }

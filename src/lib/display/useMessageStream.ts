@@ -44,8 +44,13 @@ export interface MessageStreamState {
 
 const { realtime } = publicConfig;
 
+/**
+ * `eventSlug` nomina il canale realtime (pubblico come lo slug, e trasporta
+ * solo campanelle); `displayKey` autorizza la lettura del feed.
+ */
 export function useMessageStream(
   eventSlug: string,
+  displayKey: string,
   handlers: MessageStreamHandlers,
 ): MessageStreamState {
   const [state, setState] = useState<MessageStreamState>({
@@ -83,7 +88,7 @@ export function useMessageStream(
 
         try {
           const cursor = handlersRef.current.getCursor();
-          const params = new URLSearchParams({ eventSlug, limit: "100" });
+          const params = new URLSearchParams({ key: displayKey, limit: "100" });
           if (cursor) params.set("since", cursor);
 
           // Il timeout non e' un dettaglio di cortesia: senza, una richiesta
@@ -126,7 +131,7 @@ export function useMessageStream(
     } finally {
       inFlight.current = false;
     }
-  }, [eventSlug]);
+  }, [displayKey]);
 
   /* --- canale realtime: solo campanelle --- */
   useEffect(() => {

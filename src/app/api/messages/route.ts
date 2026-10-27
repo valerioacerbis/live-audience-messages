@@ -4,11 +4,16 @@ import { publicConfig } from "@/lib/config.public";
 import { createMessageSchema, messagesQuerySchema } from "@/lib/domain/message.schema";
 import { getClientIp, hashIp, jsonError, jsonOk, readJsonBody } from "@/lib/http/request";
 import { verifyTurnstile } from "@/lib/http/turnstile";
-import { createMessage, getFeed, publishCreated } from "@/lib/service/messages";
+import {
+  createMessage,
+  findEventByDisplayKey,
+  getFeed,
+  publishCreated,
+} from "@/lib/service/messages";
 
 /**
- * POST — invio di un messaggio dal pubblico.
- * GET  — feed autorevole per il display.
+ * POST — invio di un messaggio dal pubblico (evento per slug, quello del QR).
+ * GET  — feed autorevole per il display (evento per chiave segreta).
  *
  * Nota su CORS: non ce n'e'. Nessun `Access-Control-Allow-Origin`, quindi
  * solo la nostra origine puo' chiamare queste route dal browser. Un endpoint
@@ -57,8 +62,10 @@ export async function GET(request: NextRequest): Promise<Response> {
   if (!parsed.success) return jsonError(400, "Parametri non validi.");
 
   try {
-    const feed = await getFeed({
-      eventSlug: parsed.data.eventSlug,
+    const event = await findEventByDisplayKey(parsed.data.key);
+    if (!event) return jsonError(404, "Display non trovato.");
+
+    const feed = await getFeed(event, {
       since: parsed.data.since ?? null,
       limit: parsed.data.limit,
     });

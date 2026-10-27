@@ -6,18 +6,23 @@ import { describe, expect, it } from "vitest";
 import { publicConfig } from "@/lib/config.public";
 import { isToggleKey } from "@/lib/display/demoToggleKey";
 import { demoMessages } from "@/lib/domain/demoFeed";
-import { SYNTHETIC_PHRASES } from "@/lib/domain/syntheticPhrases";
 import { displayReducer, initialDisplayState, type DisplayState } from "@/lib/display/engine";
 
 const ROOT = resolve(import.meta.dirname, "../..");
 
+/** Le frasi pronte di un evento qualunque: in produzione arrivano dalla pagina. */
+const PHRASES = Array.from({ length: 40 }, (_, i) => ({
+  body: `Frase demo numero ${i + 1}`,
+  name: i % 3 === 0 ? "Luca" : null,
+}));
+
 describe("demoMessages", () => {
   it("porta tutte le frasi pre-scritte, con id propri e unici", () => {
-    const messages = demoMessages();
-    expect(messages).toHaveLength(SYNTHETIC_PHRASES.length);
+    const messages = demoMessages(PHRASES);
+    expect(messages).toHaveLength(PHRASES.length);
     expect(new Set(messages.map((m) => m.id)).size).toBe(messages.length);
     for (const message of messages) expect(message.id).toMatch(/^demo-\d+$/);
-    expect(messages.map((m) => m.body)).toEqual(SYNTHETIC_PHRASES.map((p) => p.body));
+    expect(messages.map((m) => m.body)).toEqual(PHRASES.map((p) => p.body));
   });
 });
 
@@ -40,7 +45,7 @@ describe("motore in modalita' demo", () => {
   function seeded(now: number): DisplayState {
     return displayReducer(initialDisplayState(), {
       type: "restoreCache",
-      messages: demoMessages(),
+      messages: demoMessages(PHRASES),
       now,
     });
   }
@@ -59,7 +64,7 @@ describe("motore in modalita' demo", () => {
     const { shown, maxQueue } = run(first, 0, 40 * 60_000);
     const sequence = [first.current!.id, ...shown];
 
-    const total = SYNTHETIC_PHRASES.length;
+    const total = PHRASES.length;
     expect(sequence.length).toBeGreaterThan(total * 2);
     expect(new Set(sequence.slice(0, total)).size).toBe(total);
     for (let i = 1; i < sequence.length; i++) expect(sequence[i]).not.toBe(sequence[i - 1]);

@@ -1,14 +1,13 @@
-import { redirect } from "next/navigation";
-
 import { SettingsConsole } from "@/components/admin/SettingsConsole";
-import { requireAdmin } from "../authGate";
+import { closingPhraseOf, eventCopy } from "@/lib/service/messages";
+import { requireAccountWithEvent } from "../authGate";
 
 export default async function AdminSettingsPage() {
-  if (!(await requireAdmin())) redirect("/admin/login");
+  const { event } = await requireAccountWithEvent();
 
   return (
     <main className="mx-auto w-full max-w-lg px-4 py-6">
-      <SettingsConsole />
+      <SettingsConsole name={event.name} copy={eventCopy(event)} closingPhrase={closingPhraseOf(event)} />
     </main>
   );
 }

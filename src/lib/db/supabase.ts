@@ -7,6 +7,8 @@ import type {
   MessageSource,
   MessageStatus,
   ModerationMode,
+  UserRecord,
+  UserRole,
 } from "../domain/types";
 import type { NewMessage, RateLimitQuery, Repository } from "./types";
 
@@ -45,6 +47,9 @@ interface EventRow {
   id: string;
   slug: string;
   name: string;
+  owner_id: string | null;
+  display_key: string;
+  copy: unknown;
   status: EventRecord["status"];
   moderation_mode: ModerationMode;
   closing_phrase: string | null;
@@ -73,10 +78,31 @@ const toMessage = (r: MessageRow): MessageRecord => ({
   source: r.source,
 });
 
+interface UserRow {
+  id: string;
+  role: UserRole;
+  username: string;
+  password_hash: string;
+  created_at: string;
+  disabled_at: string | null;
+}
+
+const toUser = (r: UserRow): UserRecord => ({
+  id: r.id,
+  role: r.role,
+  username: r.username,
+  passwordHash: r.password_hash,
+  createdAt: r.created_at,
+  disabledAt: r.disabled_at,
+});
+
 const toEvent = (r: EventRow): EventRecord => ({
   id: r.id,
   slug: r.slug,
   name: r.name,
+  ownerId: r.owner_id,
+  displayKey: r.display_key,
+  copy: r.copy,
   status: r.status,
   moderationMode: r.moderation_mode,
   closingPhrase: r.closing_phrase,
@@ -108,8 +134,135 @@ function fail(context: string, error: { message: string } | null): never {
   throw new Error(`Supabase (${context}): ${error?.message ?? "errore sconosciuto"}`);
 }
 
+/** Codice Postgres di `unique_violation`, come lo riporta PostgREST. */
+const UNIQUE_VIOLATION = "23505";
+
 export function createSupabaseRepository(): Repository {
   return {
+    async ping() {
+      const { error } = await getClient().from("events").select("id").limit(1);
+      if (error) fail("ping", error);
+    },
+
+    async getUserByUsername(username) {
+      const { data, error } = await getClient()
+        .from("users")
+        .select("*")
+        .eq("username", username)
+        .maybeSingle<UserRow>();
+      if (error) fail("getUserByUsername", error);
+      return data ? toUser(data) : null;
+    },
+
+    async redeemInvite({ codeHash, username, passwordHash }) {
+      const { data, error } = await getClient().rpc("redeem_invite", {
+        p_code_hash: codeHash,
+        p_username: username,
+        p_password_hash: passwordHash,
+      });
+      if (error) fail("redeemInvite", error);
+
+      const row = (data as Array<{ user_id: string | null; error: string | null }>)[0];
+      if (!row) fail("redeemInvite", { message: "nessuna riga restituita" });
+      if (row.error === "invalid_invite" || row.error === "username_taken") {
+        return { ok: false, reason: row.error };
+      }
+      if (!row.user_id) fail("redeemInvite", { message: row.error ?? "utente mancante" });
+
+      const user = await this.getUserByUsername(username);
+      if (!user) fail("redeemInvite", { message: "utente appena creato non trovato" });
+      return { ok: true, user };
+    },
+
+    async createInvite(codeHash) {
+      const { error } = await getClient().from("invites").insert({ code_hash: codeHash });
+      if (error) fail("createInvite", error);
+    },
+
+    async setPasswordHash(userId, passwordHash) {
+      const { error } = await getClient()
+        .from("users")
+        .update({ password_hash: passwordHash })
+        .eq("id", userId);
+      if (error) fail("setPasswordHash", error);
+    },
+
+    async setUserRole(userId, role) {
+      const { error } = await getClient().from("users").update({ role }).eq("id", userId);
+      if (error) fail("setUserRole", error);
+    },
+
+    async getUserById(userId) {
+      const { data, error } = await getClient()
+        .from("users")
+        .select("*")
+        .eq("id", userId)
+        .maybeSingle<UserRow>();
+      if (error) fail("getUserById", error);
+      return data ? toUser(data) : null;
+    },
+
+    async listUsers() {
+      // Due query e unione qui: sono decine di righe, non migliaia, e cosi'
+      // non serve una relazione inversa events -> users in PostgREST.
+      const [users, events] = await Promise.all([
+        getClient().from("users").select("*").order("created_at", { ascending: true }),
+        getClient().from("events").select("owner_id, name, slug").not("owner_id", "is", null),
+      ]);
+      if (users.error) fail("listUsers", users.error);
+      if (events.error) fail("listUsers", events.error);
+
+      const byOwner = new Map(
+        (events.data as Array<{ owner_id: string; name: string; slug: string }>).map((e) => [
+          e.owner_id,
+          { name: e.name, slug: e.slug },
+        ]),
+      );
+      return (users.data as UserRow[]).map((row) => ({
+        user: toUser(row),
+        event: byOwner.get(row.id) ?? null,
+      }));
+    },
+
+    async setUserDisabled(userId, at) {
+      const { error } = await getClient()
+        .from("users")
+        .update({ disabled_at: at })
+        .eq("id", userId);
+      if (error) fail("setUserDisabled", error);
+    },
+
+    async createSession({ tokenHash, userId, expiresAt }) {
+      const { error } = await getClient()
+        .from("sessions")
+        .insert({ token_hash: tokenHash, user_id: userId, expires_at: expiresAt });
+      if (error) fail("createSession", error);
+    },
+
+    async getSessionUser(tokenHash, now) {
+      // Una sola andata e ritorno: la sessione e il suo utente insieme. Gira
+      // a ogni richiesta del pannello, che fa polling di continuo.
+      const { data, error } = await getClient()
+        .from("sessions")
+        .select("users!inner(*)")
+        .eq("token_hash", tokenHash)
+        .gt("expires_at", now)
+        .maybeSingle<{ users: UserRow }>();
+      if (error) fail("getSessionUser", error);
+      if (!data || data.users.disabled_at) return null;
+      return toUser(data.users);
+    },
+
+    async deleteSession(tokenHash) {
+      const { error } = await getClient().from("sessions").delete().eq("token_hash", tokenHash);
+      if (error) fail("deleteSession", error);
+    },
+
+    async deleteUserSessions(userId) {
+      const { error } = await getClient().from("sessions").delete().eq("user_id", userId);
+      if (error) fail("deleteUserSessions", error);
+    },
+
     async getEvent(slug) {
       const { data, error } = await getClient()
         .from("events")
@@ -120,17 +273,63 @@ export function createSupabaseRepository(): Repository {
       return data ? toEvent(data) : null;
     },
 
-    async ensureEvent(slug, name, mode) {
-      const existing = await this.getEvent(slug);
-      if (existing) return existing;
-
+    async getEventByDisplayKey(displayKey) {
       const { data, error } = await getClient()
         .from("events")
-        .insert({ slug, name, moderation_mode: mode })
+        .select("*")
+        .eq("display_key", displayKey)
+        .maybeSingle<EventRow>();
+      if (error) fail("getEventByDisplayKey", error);
+      return data ? toEvent(data) : null;
+    },
+
+    async getEventByOwner(ownerId) {
+      const { data, error } = await getClient()
+        .from("events")
+        .select("*")
+        .eq("owner_id", ownerId)
+        .maybeSingle<EventRow>();
+      if (error) fail("getEventByOwner", error);
+      return data ? toEvent(data) : null;
+    },
+
+    async createEvent(input) {
+      const { data, error } = await getClient()
+        .from("events")
+        .insert({
+          slug: input.slug,
+          name: input.name,
+          owner_id: input.ownerId,
+          display_key: input.displayKey,
+          moderation_mode: input.moderationMode,
+        })
         .select("*")
         .single<EventRow>();
-      if (error) fail("ensureEvent", error);
-      return toEvent(data);
+
+      if (error) {
+        if ((error as { code?: string }).code === UNIQUE_VIOLATION) {
+          const ownerConflict = error.message.includes("events_owner_uniq");
+          return { ok: false, reason: ownerConflict ? "owner_has_event" : "slug_taken" };
+        }
+        fail("createEvent", error);
+      }
+      return { ok: true, event: toEvent(data) };
+    },
+
+    async setEventOwner(eventId, ownerId) {
+      const { error } = await getClient()
+        .from("events")
+        .update({ owner_id: ownerId })
+        .eq("id", eventId);
+      if (error) fail("setEventOwner", error);
+    },
+
+    async setEventTexts(eventId, { name, copy }) {
+      const { error } = await getClient()
+        .from("events")
+        .update({ name, copy })
+        .eq("id", eventId);
+      if (error) fail("setEventTexts", error);
     },
 
     async setModerationMode(eventId, mode) {
@@ -286,7 +485,7 @@ export function createSupabaseRepository(): Repository {
       return (data as Array<{ body: string }>).map((r) => r.body);
     },
 
-    async moderate({ id, action, by, at, releasedAt }) {
+    async moderate({ eventId, id, action, by, at, releasedAt }) {
       const patch =
         action === "approve"
           ? { status: "approved", released_at: releasedAt, reject_reason: null }
@@ -300,17 +499,19 @@ export function createSupabaseRepository(): Repository {
         .from("messages")
         .update({ ...patch, moderated_at: at, moderated_by: by })
         .eq("id", id)
+        .eq("event_id", eventId)
         .select("*")
         .maybeSingle<MessageRow>();
       if (error) fail("moderate", error);
       return data ? toMessage(data) : null;
     },
 
-    async markDisplayed(ids, at) {
+    async markDisplayed(eventId, ids, at) {
       if (ids.length === 0) return;
       const { error } = await getClient()
         .from("messages")
         .update({ displayed_at: at })
+        .eq("event_id", eventId)
         .in("id", [...ids])
         .is("displayed_at", null);
       if (error) fail("markDisplayed", error);

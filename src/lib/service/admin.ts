@@ -7,15 +7,23 @@ import { getRepository } from "../db";
 import type { ModerationAction } from "../db/types";
 import { makeEvent } from "../domain/events";
 import { decideIntake, isOperatorPresent, releaseTimestamp } from "../domain/policy";
+import { EVENT_NAME_MAX_LENGTH } from "../domain/account";
+import { prepareEventCopy, type CopyError, type CopyKey, type FillerPhrase } from "../domain/eventCopy";
 import { countGraphemes, sanitizeText } from "../domain/sanitize";
 import { countAvailablePhrases, pickSyntheticPhrases } from "../domain/syntheticPhrases";
 import {
   toModerationMessage,
+  type EventRecord,
   type ModerationMessage,
   type ModerationMode,
 } from "../domain/types";
 import { publishEvent } from "../realtime/publish";
-import { resolveEvent } from "./messages";
+import { closingPhraseOf, eventCopy } from "./messages";
+
+/**
+ * Azioni del pannello. Ogni funzione riceve l'evento gia' ricavato dalla
+ * sessione (`getAccount`): qui dentro non si cerca mai un evento per slug.
+ */
 
 export interface AdminSnapshot {
   event: {
@@ -43,6 +51,8 @@ export interface AdminSnapshot {
   operatorTimeoutMs: number;
   /** Quante frasi pre-scritte restano da poter aggiungere senza ripeterne una. */
   syntheticAvailable: number;
+  /** Quante ne ha l'evento in tutto: zero vuol dire che non le ha mai scritte. */
+  syntheticTotal: number;
 }
 
 /**
@@ -53,9 +63,8 @@ export interface AdminSnapshot {
  * fatto che qualcuno stia guardando. Nessun endpoint dedicato, nessuno stato
  * da tenere allineato, e non c'e' modo di dichiararsi presenti senza esserlo.
  */
-export async function getAdminSnapshot(eventSlug: string): Promise<AdminSnapshot> {
+export async function getAdminSnapshot(event: EventRecord): Promise<AdminSnapshot> {
   const repo = getRepository();
-  const event = await resolveEvent(eventSlug);
 
   const now = new Date().toISOString();
   await repo.touchOperator(event.id, now);
@@ -67,18 +76,20 @@ export async function getAdminSnapshot(eventSlug: string): Promise<AdminSnapshot
     repo.listBodiesBySource(event.id, "synthetic"),
   ]);
 
+  const fillerPhrases = eventCopy(event).fillerPhrases;
   return {
     event: {
       slug: event.slug,
       name: event.name,
       moderationMode: event.moderationMode,
       status: event.status,
-      closingPhrase: event.closingPhrase ?? serverConfig.event.closingPhrase,
+      closingPhrase: closingPhraseOf(event),
     },
     pending: pending.map(toModerationMessage),
     stats: { ...stats, rotating },
     operatorTimeoutMs: serverConfig.moderation.operatorTimeoutMs,
-    syntheticAvailable: countAvailablePhrases(usedSynthetic),
+    syntheticAvailable: countAvailablePhrases(fillerPhrases, usedSynthetic),
+    syntheticTotal: fillerPhrases.length,
   };
 }
 
@@ -94,9 +105,8 @@ export interface ReviewSnapshot {
  * Registra anch'essa l'heartbeat: chi sta correggendo un errore da qui e'
  * un operatore presente esattamente come chi lavora dalla coda principale.
  */
-export async function getReviewSnapshot(eventSlug: string): Promise<ReviewSnapshot> {
+export async function getReviewSnapshot(event: EventRecord): Promise<ReviewSnapshot> {
   const repo = getRepository();
-  const event = await resolveEvent(eventSlug);
   await repo.touchOperator(event.id, new Date().toISOString());
 
   const limit = serverConfig.moderation.reviewListLimit;
@@ -114,7 +124,7 @@ export async function getReviewSnapshot(eventSlug: string): Promise<ReviewSnapsh
 }
 
 /**
- * Aggiunge un lotto di frasi pre-scritte (`syntheticPhrases.ts`) quando il
+ * Aggiunge un lotto di frasi pre-scritte dell'evento quando il
  * moderatore ritiene che la rotazione sul display sia troppo scarna.
  *
  * Passano dalla stessa `decideIntake` di un messaggio reale, con verdetto
@@ -125,15 +135,15 @@ export async function getReviewSnapshot(eventSlug: string): Promise<ReviewSnapsh
  * saltano dritte a schermo.
  */
 export async function addSyntheticMessages(
-  eventSlug: string,
+  event: EventRecord,
   count: number,
 ): Promise<{ added: number; available: number }> {
   const repo = getRepository();
-  const event = await resolveEvent(eventSlug);
   const operatorPresent = isOperatorPresent(event.operatorLastSeenAt);
 
+  const pool = eventCopy(event).fillerPhrases;
   const used = await repo.listBodiesBySource(event.id, "synthetic");
-  const phrases = pickSyntheticPhrases(used, count);
+  const phrases = pickSyntheticPhrases(pool, used, count);
 
   let anyApproved = false;
   for (const phrase of phrases) {
@@ -165,20 +175,20 @@ export async function addSyntheticMessages(
     await publishEvent(event.slug, makeEvent("message.created", {}));
   }
 
-  const available = countAvailablePhrases([...used, ...phrases.map((p) => p.body)]);
+  const available = countAvailablePhrases(pool, [...used, ...phrases.map((p) => p.body)]);
   return { added: phrases.length, available };
 }
 
 export async function moderateMessage(
-  eventSlug: string,
+  event: EventRecord,
   id: string,
   action: ModerationAction,
 ): Promise<{ ok: boolean }> {
   const repo = getRepository();
-  const event = await resolveEvent(eventSlug);
   const at = new Date().toISOString();
 
   const updated = await repo.moderate({
+    eventId: event.id,
     id,
     action,
     by: "operator",
@@ -208,12 +218,10 @@ export async function moderateMessage(
 }
 
 export async function setModerationMode(
-  eventSlug: string,
+  event: EventRecord,
   mode: ModerationMode,
 ): Promise<void> {
-  const repo = getRepository();
-  const event = await resolveEvent(eventSlug);
-  await repo.setModerationMode(event.id, mode);
+  await getRepository().setModerationMode(event.id, mode);
 }
 
 export type SetClosingPhraseResult =
@@ -232,11 +240,10 @@ export type SetClosingPhraseResult =
  * potrebbe nemmeno succedere, visto che il client blocca il Salva prima.
  */
 export async function setClosingPhrase(
-  eventSlug: string,
+  event: EventRecord,
   phrase: string,
 ): Promise<SetClosingPhraseResult> {
   const repo = getRepository();
-  const event = await resolveEvent(eventSlug);
   const trimmed = sanitizeText(phrase);
   if (countGraphemes(trimmed) > serverConfig.limits.closingPhraseMaxLength) {
     return { ok: false, error: "too_long" };
@@ -246,9 +253,8 @@ export async function setClosingPhrase(
 }
 
 /** Panic button: svuota lo schermo adesso e impedisce il ritorno dello storico. */
-export async function clearDisplay(eventSlug: string): Promise<void> {
+export async function clearDisplay(event: EventRecord): Promise<void> {
   const repo = getRepository();
-  const event = await resolveEvent(eventSlug);
   const at = new Date().toISOString();
 
   await repo.clearDisplay(event.id, at);
@@ -260,9 +266,8 @@ export async function clearDisplay(eventSlug: string): Promise<void> {
  * chiusura fissa e non torna piu' alla rotazione dei messaggi. Definitivo
  * quanto il panic button, ma non e' un'emergenza: e' la fine programmata.
  */
-export async function closeEvent(eventSlug: string): Promise<void> {
+export async function closeEvent(event: EventRecord): Promise<void> {
   const repo = getRepository();
-  const event = await resolveEvent(eventSlug);
   const at = new Date().toISOString();
 
   await repo.endEvent(event.id, at);
@@ -274,9 +279,8 @@ export async function closeEvent(eventSlug: string): Promise<void> {
  * chiusura in anteprima: non tocca i messaggi, solo lo stato dell'evento.
  * Il display torna alla rotazione da solo al prossimo poll.
  */
-export async function reopenEvent(eventSlug: string): Promise<void> {
+export async function reopenEvent(event: EventRecord): Promise<void> {
   const repo = getRepository();
-  const event = await resolveEvent(eventSlug);
 
   await repo.reopenEvent(event.id);
   await publishEvent(event.slug, makeEvent("event.started", {}));
@@ -293,9 +297,8 @@ export async function reopenEvent(eventSlug: string): Promise<void> {
  * anche "Riapri la serata" altrove, senza un motivo per doverlo fare in due
  * passaggi separati.
  */
-export async function purgeMessages(eventSlug: string): Promise<number> {
+export async function purgeMessages(event: EventRecord): Promise<number> {
   const repo = getRepository();
-  const event = await resolveEvent(eventSlug);
   const deleted = await repo.deleteAllMessages(event.id);
   await repo.clearDisplay(event.id, new Date().toISOString());
   if (event.status === "ended") {
@@ -307,11 +310,75 @@ export async function purgeMessages(eventSlug: string): Promise<number> {
 }
 
 /** Telemetria: quali messaggi sono davvero andati a schermo. Non e' critica. */
-export async function markDisplayed(ids: readonly string[]): Promise<void> {
-  await getRepository().markDisplayed(ids, new Date().toISOString());
+export async function markDisplayed(event: EventRecord, ids: readonly string[]): Promise<void> {
+  await getRepository().markDisplayed(event.id, ids, new Date().toISOString());
 }
 
-export async function operatorPresence(eventSlug: string): Promise<boolean> {
-  const event = await resolveEvent(eventSlug);
-  return isOperatorPresent(event.operatorLastSeenAt);
+/**
+ * Quante frasi sono pronte a girare e quante aspettano la moderazione: lo
+ * legge la schermata "Entra in scena" di /display prima del click.
+ */
+export async function getReadyCount(
+  event: EventRecord,
+): Promise<{ rotating: number; pending: number }> {
+  const repo = getRepository();
+  const [stats, rotating] = await Promise.all([
+    repo.stats(event.id),
+    repo.countRotating(event.id, event.clearedAt, new Date().toISOString()),
+  ]);
+  return { rotating, pending: stats.pending };
+}
+
+/** Conteggi dei messaggi dell'evento, per le anteprime del menu. */
+export async function getEventStats(event: EventRecord) {
+  return getRepository().stats(event.id);
+}
+
+export type SetEventTextsResult =
+  | { ok: true }
+  | {
+      ok: false;
+      error:
+        | CopyError
+        | { kind: "invalid_name"; max: number }
+        | { kind: "closing_too_long"; max: number };
+    };
+
+/**
+ * Nome dell'evento e testi pubblici, salvati insieme dal form "Testi" di
+ * /admin/settings. Il nome sta in una colonna sua (lo usano anche il
+ * pannello e lo schermo di attesa), il resto nel `jsonb` dei testi.
+ */
+export async function setEventTexts(
+  event: EventRecord,
+  input: {
+    name: string;
+    copy: Partial<Record<CopyKey, string>>;
+    fillerPhrases: FillerPhrase[];
+    /** Facoltativa: assente = non la tocca; vuota = torna al default. */
+    closingPhrase?: string;
+  },
+): Promise<SetEventTextsResult> {
+  const name = sanitizeText(input.name);
+  if (name.length === 0 || countGraphemes(name) > EVENT_NAME_MAX_LENGTH) {
+    return { ok: false, error: { kind: "invalid_name", max: EVENT_NAME_MAX_LENGTH } };
+  }
+
+  const prepared = prepareEventCopy(
+    { ...input.copy, fillerPhrases: input.fillerPhrases },
+    serverConfig.limits,
+  );
+  if (!prepared.ok) return { ok: false, error: prepared.error };
+
+  // Validata prima di scrivere qualunque cosa: o si salva tutto, o niente.
+  const closing = input.closingPhrase === undefined ? undefined : sanitizeText(input.closingPhrase);
+  const closingMax = serverConfig.limits.closingPhraseMaxLength;
+  if (closing !== undefined && countGraphemes(closing) > closingMax) {
+    return { ok: false, error: { kind: "closing_too_long", max: closingMax } };
+  }
+
+  const repo = getRepository();
+  await repo.setEventTexts(event.id, { name, copy: prepared.copy });
+  if (closing !== undefined) await repo.setClosingPhrase(event.id, closing.length > 0 ? closing : null);
+  return { ok: true };
 }
