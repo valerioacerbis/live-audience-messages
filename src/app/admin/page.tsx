@@ -1,8 +1,6 @@
 import { AdminConsole } from "@/components/admin/AdminConsole";
-import Link from "next/link";
 
 import { EVENT_NAME_MAX_LENGTH } from "@/lib/domain/account";
-import { isAdmin } from "@/lib/service/accounts";
 import { requireAccount } from "./authGate";
 
 const CREATE_ERRORS: Record<string, string> = {
@@ -11,13 +9,12 @@ const CREATE_ERRORS: Record<string, string> = {
 };
 
 export default async function AdminPage(props: PageProps<"/admin">) {
-  const { user, event } = await requireAccount();
-  const admin = isAdmin(user);
+  const { event } = await requireAccount();
 
   if (!event) {
     const params = await props.searchParams;
     const error = typeof params.error === "string" ? CREATE_ERRORS[params.error] : undefined;
-    return <CreateEvent error={error} showAccounts={admin} />;
+    return <CreateEvent error={error} />;
   }
 
   return (
@@ -32,7 +29,7 @@ export default async function AdminPage(props: PageProps<"/admin">) {
  * slug e chiave del display li genera il server, i testi partono dai
  * default e si cambiano dopo in Impostazioni.
  */
-function CreateEvent({ error, showAccounts }: Readonly<{ error?: string; showAccounts: boolean }>) {
+function CreateEvent({ error }: Readonly<{ error?: string }>) {
   return (
     <main className="grid min-h-dvh place-items-center px-6">
       <form method="POST" action="/api/admin/event" className="w-full max-w-sm space-y-4">
@@ -66,13 +63,6 @@ function CreateEvent({ error, showAccounts }: Readonly<{ error?: string; showAcc
           Crea
         </button>
 
-        {showAccounts && (
-          <p className="text-center text-xs">
-            <Link href="/admin/accounts" className="text-ink-faint underline underline-offset-2">
-              Gestisci gli account e gli inviti
-            </Link>
-          </p>
-        )}
       </form>
     </main>
   );

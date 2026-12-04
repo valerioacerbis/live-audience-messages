@@ -7,9 +7,10 @@ Leggi prima il [README](README.md) — architettura, scelte e RUNBOOK stanno lì
 Questo file dice solo **cosa resta da fare e in che ordine**.
 
 **La prima serata (fine ottobre 2026) è andata.** Dal 2026-10-27 il progetto
-è multi-account ed è in produzione in questa forma.
+è multi-account; dal 2026-12-04 gli account si creano dall'area `/gestione`.
 
-> **Ripartire da qui:** [Multi-account — in produzione](#multi-account--in-produzione-dal-2026-10-27),
+> **Ripartire da qui:** [Area di gestione — 2026-12-04](#area-di-gestione--2026-12-04),
+> poi [Multi-account — in produzione](#multi-account--in-produzione-dal-2026-10-27),
 > sezione "Alla ripresa". Il filo storico qui sotto (Blocco F) resta valido
 > ma non è il prossimo passo.
 >
@@ -20,6 +21,136 @@ Questo file dice solo **cosa resta da fare e in che ordine**.
 > guadagno sul caso medio non valeva il peggioramento del caso peggiore. Lì
 > dentro c'è cosa è già stato escluso e qual è la prossima misura da fare —
 > non ricominciare da capo.
+
+---
+
+## Area di gestione — 2026-12-04
+
+**Questo è il punto di ripresa.** Chi riparte legga questa sezione per prima:
+è scritta per chi non ha il contesto della conversazione.
+
+### Dove siamo
+
+- **Gli account si creano da `/gestione`, non da un utente admin.** Decisione
+  esplicita dell'utente: nessun account ha poteri speciali. `/gestione` è
+  un'area separata dal pannello degli eventi, protetta da una sola password
+  (`ADMIN_PASSWORD`). Da lì: crea un account con nome e password scelti (o
+  generati), genera un link d'invito, vede gli account con il loro evento,
+  reimposta password (temporanea, mostrata una volta), sospende e riattiva.
+- **Tolto il ruolo admin:** niente più `/admin/accounts`, voce "Account" nel
+  menu, `requireAdmin`, `make-admin`. La colonna `role` (migration `0005`)
+  resta nel database ma il codice non la legge più: nessuna migration nuova.
+- **Pagina "Link e QR" (`/admin/start`) semplificata:** tre schede numerate
+  (QR per il pubblico, maxischermo, moderazione) con "Apri"/"Copia"; le
+  spiegazioni stanno in un "?" che si apre al passaggio del mouse o al tocco.
+  Stesso stile nella pagina `/gestione`. L'utente vuole questo stile: pochi
+  testi a vista, il resto nel "?".
+- **Produzione senza account.** Su richiesta dell'utente sono stati cancellati
+  `admin` (password dimenticata, non recuperabile: è un hash scrypt) e un
+  account di prova. Il primo account va creato da `/gestione`.
+- **Locale isolato dalla produzione.** Il `.env.local` della cartella
+  principale ora usa `DB_DRIVER=memory` e realtime `polling` (le tre chiavi
+  Supabase sono commentate, con una riga che spiega come tornare indietro).
+  I dati locali stanno in `.data/messages.json`. In locale esiste l'account
+  `smooth-criminals` con un evento, creato dall'utente per i suoi esperimenti.
+- **Terminale come riserva.** `npm run accounts -- <comando>` lavora sul
+  database di `.env.local`; con `--prod` usa le chiavi di **`.env.produzione`**
+  (fuori da git, creato il 2026-12-04, contiene `DB_DRIVER=supabase` e le tre
+  variabili Supabase). La prima riga stampata dice sempre dove scrive.
+  Comandi: `list`, `create --user --password`, `invite`, `reset-password`,
+  `disable`, `enable`, `assign-event`. Elenco completo nel
+  [README](README.md#da-terminale-riserva).
+
+File toccati: [`src/lib/http/gestione.ts`](src/lib/http/gestione.ts) (password
+e cookie), [`src/app/gestione/`](src/app/gestione/),
+[`src/app/api/gestione/`](src/app/api/gestione/),
+[`src/components/admin/GestioneConsole.tsx`](src/components/admin/GestioneConsole.tsx),
+[`src/components/admin/EventGuide.tsx`](src/components/admin/EventGuide.tsx),
+[`src/components/admin/EventLinks.tsx`](src/components/admin/EventLinks.tsx)
+(`Help` e `LinkActions` condivisi), la sezione "area di gestione" di
+[`src/lib/service/accounts.ts`](src/lib/service/accounts.ts),
+[`scripts/accounts.ts`](scripts/accounts.ts).
+
+### Come funziona l'accesso a `/gestione`
+
+- Login: form HTML su `/gestione/login` → `POST /api/gestione/session`. Una
+  password sbagliata aspetta 1 secondo prima di rispondere (rallenta i
+  tentativi a raffica; non c'è un rate limit vero, vedi sotto).
+- Il cookie `lam_gestione` contiene `scadenza.firma`, con la firma HMAC-SHA256
+  calcolata usando `ADMIN_PASSWORD` come chiave. Dura 12 ore. Niente nel
+  database. **Cambiare `ADMIN_PASSWORD` su Vercel chiude tutte le sessioni.**
+- **In produzione l'area resta chiusa** se `ADMIN_PASSWORD` manca, vale il
+  default di sviluppo `dev-admin-password` o ha meno di 12 caratteri: la
+  pagina di login lo dice. In sviluppo basta che non sia vuota.
+- `ADMIN_PASSWORD` resta anche la chiave di `/api/health?k=`.
+
+### Cosa è verificato e cosa no
+
+Verificato il 2026-12-04:
+- `npm run typecheck` pulito, `npm test` 169/169 (nuovi:
+  `tests/unit/gestione.test.ts` per password e cookie, blocco "area di
+  gestione" in `tests/unit/service.test.ts`), `next build` riuscito.
+- Via HTTP sul dev server locale (driver `memory`): `/gestione` senza cookie
+  → redirect al login; password sbagliata → errore; password giusta → pagina e
+  API rispondono; nome già preso e password corta danno errori in italiano;
+  "Esci" chiude la sessione; `/admin/accounts` risponde 404.
+- `npm run accounts -- list --prod` legge la produzione (risultato: nessun
+  account) e senza `--prod` il locale.
+
+**Non verificato:**
+- **`/gestione` in produzione.** Il deploy parte dal push del 2026-12-04, ma
+  nessuno è ancora entrato. Dipende dal valore di `ADMIN_PASSWORD` su Vercel:
+  l'utente l'aveva rigenerato casuale e potrebbe non conoscerlo.
+- **La creazione di un account dal browser** ("Crea account" e "Genera link
+  d'invito" premuti davvero). Le stesse funzioni sono coperte dai test e
+  l'API è stata provata via HTTP solo nei casi d'errore, per non sporcare il
+  database locale dell'utente.
+- **Il "?" sul telefono** (si apre col focus al tocco; mai provato su un
+  telefono vero) e le due pagine nuove viste a schermo: l'utente le ha
+  chieste, ma nessuno le ha ancora guardate.
+- **Il giro completo in produzione** (QR → messaggio → moderazione → display)
+  col codice multi-account: aperto dal 2026-10-27, vedi sotto.
+
+### Prossimi passi, in ordine
+
+1. **Impostare `ADMIN_PASSWORD` su Vercel** (Settings → Environment
+   Variables → Production) con un valore che l'utente conosce, almeno 12
+   caratteri, poi rifare il deploy (Redeploy, o un push qualsiasi): le
+   variabili si leggono al deploy. Va fatto dall'utente nel dashboard: il
+   connettore Vercel di claude.ai è legato a un altro account e risponde 403.
+2. **Testare `/gestione` in produzione:** https://live-audience-messages.vercel.app/gestione
+   - entra con la password; una sbagliata deve dare "Password errata";
+   - crea un account di prova, entra con quello su `/admin/login`, crea
+     l'evento, controlla che "Link e QR" mostri QR, display e moderazione;
+   - genera un link d'invito e registra un secondo account da lì;
+   - "Reimposta password" e "Sospendi" su un account di prova;
+   - alla fine sospendi o tieni gli account di prova (non c'è un comando per
+     cancellarli: si fa dallo SQL Editor di Supabase,
+     `delete from public.users where username = '...';`, che cancella anche
+     il suo evento in cascata).
+3. **Migliorare il flusso di registrazione.** L'utente ha detto che vuole
+   "organizzare meglio il flusso di registrazione": non ha ancora detto come.
+   Chiedere prima di costruire. Spunti emersi finora, nessuno deciso:
+   - in `/gestione`, dopo "Crea account", un pulsante "Copia credenziali" o un
+     messaggio pronto da inoltrare (link di login + nome + password);
+   - creare l'account **e l'evento** insieme da `/gestione` (oggi l'evento lo
+     crea chi entra la prima volta);
+   - cancellare un account da `/gestione` (oggi solo sospendere);
+   - mostrare in `/gestione` se un invito generato è stato usato.
+4. Poi i punti aperti di "Multi-account — Alla ripresa" qui sotto (giro
+   completo in produzione, display su schermo vero, latenza del Blocco F).
+
+### Decisioni prese, da non riaprire
+
+| decisione | perché |
+| --- | --- |
+| Nessun account admin; account creati da `/gestione` con `ADMIN_PASSWORD` | Richiesta esplicita dell'utente: vuole un'area protetta, non un utente speciale. |
+| La colonna `role` resta nel database | Toglierla è una migration su produzione per zero guadagno. |
+| Cookie firmato invece di sessioni nel database | Nessuna tabella nuova; cambiare la password chiude le sessioni da sola. |
+| `/gestione` chiusa in produzione con password debole o di default | Meglio un'area irraggiungibile che una aperta con una password scritta nel codice. |
+| Niente rate limit vero sul login di `/gestione`, solo 1 s di attesa | Semplicità; la difesa è una password lunga. Rivalutare se l'area diventa più esposta. |
+| `.env.local` su `memory`, produzione solo con `--prod` | L'utente vuole sperimentare in locale; prima localhost scriveva sulla produzione. |
+| Spiegazioni nel "?" a tooltip, pochi testi a vista | Richiesta esplicita dell'utente per le pagine del pannello. |
 
 ---
 
@@ -46,7 +177,7 @@ nel [README](README.md#account-ed-eventi).
   `RATE_LIMIT_ENABLED=true`; `NEXT_PUBLIC_EVENT_SLUG` e
   `NEXT_PUBLIC_CLOSING_PHRASE` non esistono (frase finale di default:
   "Grazie a tutti").
-- **Account in produzione:** uno solo, username `admin`, ruolo `admin`
+- **Account in produzione (superato: dal 2026-12-04 nessun account, vedi sopra):** uno solo, username `admin`, ruolo `admin`
   (nominato con `npm run accounts -- make-admin --user admin`). Registrato
   dall'utente col primo invito, creato da terminale.
 
@@ -109,7 +240,7 @@ Esci stanno in `/admin/menu`. Menu e "Link e QR" mandano anche loro il
 segnale di presenza (`OperatorHeartbeat`): aprire il menu non fa risultare
 il moderatore assente. Verificato sul driver `memory`.
 
-**Ruoli (2026-10-27):** `admin` e `organizer` (migration `0005`). L'admin ha
+**Ruoli (2026-10-27, superati il 2026-12-04 dall'area `/gestione`):** `admin` e `organizer` (migration `0005`). L'admin ha
 /admin/accounts: inviti, elenco account con il loro evento, password
 temporanea, sospensione (non di se stesso). Verificato con 4 test e via
 HTTP: un organizer riceve 403 dall'API e 404 dalla pagina.

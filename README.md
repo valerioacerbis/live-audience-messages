@@ -57,7 +57,8 @@ nome all'evento: da lì `/admin/settings` ha tutti i link.
 | Maxischermo — invito | http://localhost:3000/qr/&lt;chiave&gt; |
 | Maxischermo — messaggi | http://localhost:3000/display/&lt;chiave&gt; |
 | Moderazione | http://localhost:3000/admin |
-| Menu (link e QR, revisione, impostazioni, account) | http://localhost:3000/admin/menu |
+| Menu (link e QR, revisione, impostazioni) | http://localhost:3000/admin/menu |
+| Gestione account (password `ADMIN_PASSWORD`) | http://localhost:3000/gestione |
 | Impostazioni (testi, moderazione, emergenza) | http://localhost:3000/admin/settings |
 
 Con i default l'app gira con un file JSON al posto del database e senza
@@ -80,12 +81,15 @@ si smaltisce e se l'ordine tiene.
 
 - **Su invito.** Nessuna registrazione aperta: un invito vale per un solo
   account, e nel database ne resta solo l'hash.
-- **Due ruoli.** `admin` (chi gestisce il servizio) vede nel Menu del
-  pannello la voce **Account**: genera inviti, vede tutti gli account e i loro eventi,
-  reimposta password (ne genera una temporanea, mostrata una volta),
-  sospende e riattiva. `organizer` (tutti gli altri) gestisce solo il
-  proprio evento; per lui `/admin/accounts` non esiste e la sua API risponde
-  403. Il ruolo lo controlla il server a ogni richiesta.
+- **Nessun account è admin.** Gli account li crea chi gestisce il servizio
+  nell'area **`/gestione`**, protetta da una password sola
+  (`ADMIN_PASSWORD`) e separata dal pannello degli eventi. Da lì: crea un
+  account con nome e password, genera un link d'invito, vede tutti gli account
+  e i loro eventi, reimposta password (temporanea, mostrata una volta),
+  sospende e riattiva. Il cookie di `/gestione` è firmato con la password:
+  cambiarla su Vercel chiude tutte le sessioni aperte. In produzione l'area
+  resta chiusa se `ADMIN_PASSWORD` manca o ha meno di 12 caratteri. La colonna
+  `role` del database (migration `0005`) resta ma non è più usata.
 - **Username e password**, niente email. Una password dimenticata la
   reimposta chi gestisce il servizio (vedi sotto).
 - **Un account, un evento.** Lo garantisce un vincolo nel database, non il
@@ -103,16 +107,35 @@ si smaltisce e se l'ordine tiene.
   mancante ricade sul suo default senza rompere la pagina
   ([`src/lib/domain/eventCopy.ts`](src/lib/domain/eventCopy.ts)).
 
-Il primo admin si nomina da terminale, una volta sola. Gli stessi comandi
-restano come riserva del pannello. Lavorano sul database di `.env.local`:
+### Come si crea un account per una nuova serata
+
+1. Apri **`/gestione`** (in produzione
+   https://live-audience-messages.vercel.app/gestione) ed entra con
+   `ADMIN_PASSWORD`.
+2. **Nuovo account**: scegli nome utente e password (o premi "Genera") e
+   premi "Crea account". Annota la password: non si può rivedere.
+3. Comunica nome e password a chi modera. Al primo accesso su `/admin` dà un
+   nome all'evento e trova QR, display e moderazione in "Link e QR".
+
+In alternativa, "Genera link d'invito": chi lo riceve sceglie da sé nome e
+password. Un account ha un solo evento: per ogni concerto, un account nuovo.
+
+### Da terminale (riserva)
+
+Gli stessi comandi, per quando `/gestione` non è raggiungibile. **Su quale
+database lavorano:** senza `--prod`, quello di `.env.local` (in sviluppo, il
+file locale del driver `memory`). Con `--prod`, la produzione, con le chiavi
+Supabase di `.env.produzione` (fuori da git: `DB_DRIVER=supabase` più le tre
+variabili Supabase). La prima riga stampata dice sempre dove si sta scrivendo.
 
 ```bash
-npm run accounts -- invite --url https://<dominio>       # link di invito
-npm run accounts -- reset-password --user <nome> --password <nuova>
+npm run accounts -- list [--prod]                        # account esistenti
+npm run accounts -- create --user <nome> --password <password> [--prod]
+npm run accounts -- invite [--prod]                      # link di invito
+npm run accounts -- reset-password --user <nome> --password <nuova> [--prod]
 npm run accounts -- disable --user <nome>                # sospende e chiude le sessioni
 npm run accounts -- enable --user <nome>
 npm run accounts -- assign-event --slug default --user <nome>  # l'evento di prima degli account
-npm run accounts -- make-admin --user <nome>             # e make-organizer per tornare indietro
 ```
 
 La pagina del pubblico `/e/<slug>` è in cache (ISR, 5 minuti): centinaia di

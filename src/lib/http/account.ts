@@ -4,7 +4,7 @@ import type { NextRequest, NextResponse } from "next/server";
 
 import { serverConfig } from "../config";
 import type { EventRecord } from "../domain/types";
-import { getAccount, isAdmin, type Account } from "../service/accounts";
+import { getAccount, type Account } from "../service/accounts";
 import { jsonError, SESSION_COOKIE } from "./request";
 
 /** L'account dietro la richiesta, o `null` se il cookie manca o non vale. */
@@ -24,20 +24,6 @@ export async function requireEvent(
   if (!account) return { response: jsonError(401, "Sessione scaduta. Accedi di nuovo.") };
   if (!account.event) return { response: jsonError(409, "Crea prima il tuo evento.") };
   return { account, event: account.event };
-}
-
-/**
- * Per le route riservate all'admin. Un organizer riceve 403: sa gia' di
- * essere dentro, quindi non c'e' niente da nascondere sull'esistenza della
- * route, ma non puo' usarla.
- */
-export async function requireAdmin(
-  request: NextRequest,
-): Promise<{ account: Account } | { response: Response }> {
-  const account = await accountFromRequest(request);
-  if (!account) return { response: jsonError(401, "Sessione scaduta. Accedi di nuovo.") };
-  if (!isAdmin(account.user)) return { response: jsonError(403, "Riservato agli admin.") };
-  return { account };
 }
 
 export function setSessionCookie(response: NextResponse, token: string): void {

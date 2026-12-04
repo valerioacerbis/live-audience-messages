@@ -22,11 +22,10 @@ const {
   resetPassword,
   setAccountDisabled,
   signup,
-  createInviteAs,
+  createAccount,
   listAccounts,
-  resetPasswordAs,
-  setDisabledAs,
-  setRole,
+  resetPasswordById,
+  setDisabledById,
 } = await import("@/lib/service/accounts");
 const { markDisplayed, moderateMessage } = await import("@/lib/service/admin");
 const { __resetMemoryRepository } = await import("@/lib/db/memory");
@@ -544,61 +543,56 @@ describe("isolamento tra eventi", () => {
   });
 });
 
-describe("ruoli: admin e organizer", () => {
-  async function userOf(token: string) {
-    return (await getAccount(token))!.user;
-  }
-
-  it("un account nuovo e' organizer, e un organizer non puo' fare niente da admin", async () => {
-    const { token } = await createTestEvent("organizzatore");
-    const organizer = await userOf(token);
-    expect(organizer.role).toBe("organizer");
-
-    await expect(listAccounts(organizer)).rejects.toThrow();
-    await expect(createInviteAs(organizer)).rejects.toThrow();
-    await expect(resetPasswordAs(organizer, organizer.id)).rejects.toThrow();
+describe("area di gestione", () => {
+  it("elenca tutti gli account con il loro evento", async () => {
+    await createTestEvent("altro");
+    const accounts = await listAccounts();
+    expect(accounts.map((a) => a.username).sort()).toEqual(["altro", "tester"]);
+    expect(accounts.find((a) => a.username === "tester")?.event?.slug).toBe(SLUG);
   });
 
-  it("l'admin vede tutti gli account con il loro evento e crea inviti che funzionano", async () => {
-    const { token } = await createTestEvent("capo");
-    await setRole("capo", "admin");
-    const admin = await userOf(token);
+  it("crea un account con nome e password scelti, che poi entra", async () => {
+    expect(await createAccount("Concerto-Milano", "password-di-prova")).toEqual({
+      ok: true,
+      username: "concerto-milano",
+    });
+    expect((await login("concerto-milano", "password-di-prova")).ok).toBe(true);
+  });
 
-    const accounts = await listAccounts(admin);
-    expect(accounts.map((a) => a.username).sort()).toEqual(["capo", "tester"]);
-    expect(accounts.find((a) => a.username === "tester")?.event?.slug).toBe(SLUG);
+  it("rifiuta nomi gia' presi, nomi non validi e password corte", async () => {
+    await createTestEvent("preso");
+    expect(await createAccount("preso", "password-di-prova")).toEqual({ ok: false, error: "username_taken" });
+    expect(await createAccount("no spazi", "password-di-prova")).toEqual({ ok: false, error: "invalid_username" });
+    expect(await createAccount("nuovo", "corta")).toEqual({ ok: false, error: "too_short" });
+  });
 
-    const invite = await createInviteAs(admin);
+  it("gli inviti generati funzionano", async () => {
+    const invite = await createInvite();
     expect((await signup({ invite, username: "nuovo", password: "password-di-prova" })).ok).toBe(true);
   });
 
   it("la password temporanea funziona e chiude le sessioni dell'account", async () => {
-    const { token } = await createTestEvent("capo");
-    await setRole("capo", "admin");
-    const admin = await userOf(token);
-
+    await createTestEvent("altro");
     const session = await login("tester", "password-di-prova");
     if (!session.ok) throw new Error("login");
     const tester = (await getAccount(session.token))!.user;
 
-    const temporary = await resetPasswordAs(admin, tester.id);
+    const temporary = await resetPasswordById(tester.id);
     expect(temporary).toMatch(/^[a-z2-9]{12}$/);
     expect(await getAccount(session.token)).toBeNull();
     expect((await login("tester", temporary!)).ok).toBe(true);
+    expect(await resetPasswordById(randomUUID())).toBeNull();
   });
 
-  it("l'admin sospende e riattiva gli altri, ma non se stesso", async () => {
-    const { token } = await createTestEvent("capo");
-    await setRole("capo", "admin");
-    const admin = await userOf(token);
-    const tester = (await listAccounts(admin)).find((a) => a.username === "tester")!;
+  it("sospende e riattiva un account", async () => {
+    await createTestEvent("altro");
+    const tester = (await listAccounts()).find((a) => a.username === "tester")!;
 
-    expect(await setDisabledAs(admin, admin.id, true)).toEqual({ ok: false, error: "self" });
-
-    expect(await setDisabledAs(admin, tester.id, true)).toEqual({ ok: true });
+    expect(await setDisabledById(tester.id, true)).toBe(true);
     expect((await login("tester", "password-di-prova")).ok).toBe(false);
-    expect(await setDisabledAs(admin, tester.id, false)).toEqual({ ok: true });
+    expect(await setDisabledById(tester.id, false)).toBe(true);
     expect((await login("tester", "password-di-prova")).ok).toBe(true);
+    expect(await setDisabledById(randomUUID(), true)).toBe(false);
   });
 });
 

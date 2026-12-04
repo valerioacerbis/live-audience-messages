@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useId, useState, useSyncExternalStore } from "react";
 
 /**
- * Pezzi per mostrare i link di un evento: la riga copia/apri, i download e
- * l'anteprima del QR. Li usa la guida "Link e QR" (`EventGuide`).
+ * Pezzi per mostrare i link di un evento: i pulsanti apri/copia, il "?" con la
+ * spiegazione, i download e l'anteprima del QR. Li usano la guida "Link e QR"
+ * (`EventGuide`) e la pagina Account.
  *
  * L'origine viene da `window.location`, come in `QrScreen`: identico in
  * locale, in rete locale e in produzione, senza configurare un dominio.
@@ -20,39 +21,6 @@ function noSubscription(): () => void {
  */
 export function useOrigin(): string | null {
   return useSyncExternalStore(noSubscription, () => window.location.origin, () => null);
-}
-
-export function LinkRow({ label, hint, url }: Readonly<{ label: string; hint: string; url: string }>) {
-  const [copied, setCopied] = useState(false);
-
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(url);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1500);
-    } catch {
-      // Clipboard negata (http in rete locale, permessi): il link resta
-      // comunque selezionabile a mano.
-    }
-  }
-
-  return (
-    <div className="space-y-1 rounded-xl border border-line bg-surface-raised p-3">
-      <div className="flex items-center justify-between gap-3">
-        <p className="text-sm font-medium text-ink">{label}</p>
-        <span className="flex shrink-0 gap-3 text-xs">
-          <button type="button" onClick={() => void copy()} className="text-ink-dim underline underline-offset-2">
-            {copied ? "Copiato" : "Copia"}
-          </button>
-          <a href={url} target="_blank" rel="noreferrer" className="text-ink-dim underline underline-offset-2">
-            Apri
-          </a>
-        </span>
-      </div>
-      <p className="select-all break-all font-mono text-xs text-ink-faint">{url}</p>
-      <p className="text-xs text-ink-faint">{hint}</p>
-    </div>
-  );
 }
 
 /**
@@ -142,4 +110,76 @@ export function EventQr({ slug, className }: Readonly<{ slug: string; className?
   const origin = useOrigin();
   if (!origin) return <div className={`aspect-square rounded-2xl bg-white/10 ${className ?? ""}`} />;
   return <QrPreview url={`${origin}/e/${slug}`} className={className} />;
+}
+
+/**
+ * Il "?" con la spiegazione. Si apre al passaggio del mouse e, sul telefono
+ * dove l'hover non esiste, al tocco (il bottone prende il focus).
+ */
+export function Help({ text }: Readonly<{ text: string }>) {
+  const id = useId();
+  return (
+    <span className="group relative inline-flex shrink-0">
+      <button
+        type="button"
+        aria-label="Cosa succede"
+        aria-describedby={id}
+        className="grid size-6 place-items-center rounded-full border border-line text-xs font-semibold text-ink-faint transition hover:border-ink-dim hover:text-ink focus:border-ink-dim focus:text-ink focus:outline-none"
+      >
+        ?
+      </button>
+      <span
+        id={id}
+        role="tooltip"
+        className="pointer-events-none invisible absolute right-0 top-8 z-20 w-64 rounded-xl border border-line bg-surface-raised p-3 text-xs leading-relaxed text-ink-dim opacity-0 shadow-2xl shadow-black/50 transition group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100"
+      >
+        {text}
+      </span>
+    </span>
+  );
+}
+
+/** "Apri" e "Copia" per un link, con l'indirizzo sotto in piccolo. */
+export function LinkActions({
+  url,
+  primary = "Apri",
+  subtle = false,
+}: Readonly<{ url: string; primary?: string; subtle?: boolean }>) {
+  const [copied, setCopied] = useState(false);
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    } catch {
+      // Clipboard negata (http in rete locale, permessi): l'indirizzo sotto
+      // resta selezionabile a mano.
+    }
+  }
+
+  return (
+    <div className="space-y-1">
+      <div className="flex gap-2">
+        <a
+          href={url}
+          target="_blank"
+          rel="noreferrer"
+          className={`flex-1 rounded-xl py-3 text-center text-sm font-semibold transition active:scale-98 ${
+            subtle ? "border border-line text-ink-dim" : "bg-ink text-black"
+          }`}
+        >
+          {primary} &#8599;
+        </a>
+        <button
+          type="button"
+          onClick={() => void copy()}
+          className="w-24 rounded-xl border border-line py-3 text-sm font-medium text-ink-dim transition active:bg-line"
+        >
+          {copied ? "Copiato" : "Copia"}
+        </button>
+      </div>
+      <p className="select-all truncate px-1 font-mono text-[11px] text-ink-faint">{url}</p>
+    </div>
+  );
 }

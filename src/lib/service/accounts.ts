@@ -21,7 +21,7 @@ import {
   type PasswordProblem,
 } from "../domain/account";
 import { countGraphemes, sanitizeText } from "../domain/sanitize";
-import type { EventRecord, UserRecord, UserRole } from "../domain/types";
+import type { EventRecord, UserRecord } from "../domain/types";
 
 /**
  * Account, sessioni ed eventi dal punto di vista di chi li possiede.
@@ -207,55 +207,67 @@ export async function assignEvent(slug: string, rawUsername: string): Promise<vo
 }
 
 /* ------------------------------------------------------------------ */
-/* amministrazione dal pannello (/admin/accounts, solo `admin`)        */
+/* area di gestione (/gestione, protetta da ADMIN_PASSWORD)            */
 /*                                                                     */
-/* Le route controllano il ruolo prima di chiamare queste funzioni;   */
-/* qui si ricontrolla comunque: e' un posto in cui una dimenticanza    */
-/* costerebbe troppo.                                                  */
+/* Nessun account e' "admin": chi gestisce il servizio entra in        */
+/* /gestione con una password sola, fuori dal sistema degli account.   */
+/* Il controllo d'accesso sta nella route (`requireGestione`); queste  */
+/* funzioni non sanno chi le chiama.                                   */
 /* ------------------------------------------------------------------ */
-
-export function isAdmin(user: UserRecord): boolean {
-  return user.role === "admin" && !user.disabledAt;
-}
-
-function assertAdmin(actor: UserRecord): void {
-  if (!isAdmin(actor)) throw new Error("Operazione riservata agli admin");
-}
 
 export interface AccountSummary {
   id: string;
   username: string;
-  role: UserRole;
   createdAt: string;
   disabled: boolean;
   event: { name: string; slug: string } | null;
 }
 
-export async function listAccounts(actor: UserRecord): Promise<AccountSummary[]> {
-  assertAdmin(actor);
+export async function listAccounts(): Promise<AccountSummary[]> {
   const rows = await getRepository().listUsers();
   return rows.map(({ user, event }) => ({
     id: user.id,
     username: user.username,
-    role: user.role,
     createdAt: user.createdAt,
     disabled: Boolean(user.disabledAt),
     event,
   }));
 }
 
-export async function createInviteAs(actor: UserRecord): Promise<string> {
-  assertAdmin(actor);
-  return createInvite();
+export type CreateAccountError = "invalid_username" | "username_taken" | PasswordProblem;
+
+/**
+ * Crea un account con nome e password scelti da chi gestisce il servizio.
+ * Passa dallo stesso percorso della registrazione (invito + riscatto), cosi'
+ * valgono le stesse regole e lo stesso vincolo di unicita' sul nome.
+ */
+export async function createAccount(
+  rawUsername: string,
+  password: string,
+): Promise<{ ok: true; username: string } | { ok: false; error: CreateAccountError }> {
+  const username = normalizeUsername(rawUsername);
+  if (!isValidUsername(username)) return { ok: false, error: "invalid_username" };
+  const problem = checkPassword(password, serverConfig.accounts.passwordMinLength);
+  if (problem) return { ok: false, error: problem };
+
+  const result = await getRepository().redeemInvite({
+    codeHash: hashToken(await createInvite()),
+    username,
+    passwordHash: await hashPassword(password),
+  });
+  if (!result.ok) {
+    if (result.reason === "username_taken") return { ok: false, error: "username_taken" };
+    throw new Error("createAccount: invito appena creato non riscattabile");
+  }
+  return { ok: true, username };
 }
 
 /**
- * Password temporanea per chi ha dimenticato la sua: mostrata una volta
- * all'admin, che la comunica a voce. Chiude le sessioni aperte.
+ * Password temporanea per chi ha dimenticato la sua: mostrata una volta in
+ * /gestione, da comunicare a voce. Chiude le sessioni aperte.
  * Leggibile e da dettare al telefono: niente caratteri ambigui.
  */
-export async function resetPasswordAs(actor: UserRecord, userId: string): Promise<string | null> {
-  assertAdmin(actor);
+export async function resetPasswordById(userId: string): Promise<string | null> {
   const repo = getRepository();
   const user = await repo.getUserById(userId);
   if (!user) return null;
@@ -267,26 +279,11 @@ export async function resetPasswordAs(actor: UserRecord, userId: string): Promis
   return password;
 }
 
-export type SetDisabledError = "not_found" | "self";
-
-/** Un admin non puo' sospendere se stesso: resterebbe chiuso fuori. */
-export async function setDisabledAs(
-  actor: UserRecord,
-  userId: string,
-  disabled: boolean,
-): Promise<{ ok: true } | { ok: false; error: SetDisabledError }> {
-  assertAdmin(actor);
-  if (actor.id === userId) return { ok: false, error: "self" };
+export async function setDisabledById(userId: string, disabled: boolean): Promise<boolean> {
   const repo = getRepository();
   const user = await repo.getUserById(userId);
-  if (!user) return { ok: false, error: "not_found" };
+  if (!user) return false;
   await repo.setUserDisabled(user.id, disabled ? new Date().toISOString() : null);
   if (disabled) await repo.deleteUserSessions(user.id);
-  return { ok: true };
-}
-
-/** Solo da terminale: nomina il primo admin, o toglie il ruolo. */
-export async function setRole(rawUsername: string, role: UserRole): Promise<void> {
-  const user = await requireUser(rawUsername);
-  await getRepository().setUserRole(user.id, role);
+  return true;
 }

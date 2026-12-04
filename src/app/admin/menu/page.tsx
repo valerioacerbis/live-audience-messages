@@ -2,7 +2,6 @@ import Link from "next/link";
 
 import { EventQr } from "@/components/admin/EventLinks";
 import { OperatorHeartbeat } from "@/components/admin/OperatorHeartbeat";
-import { isAdmin, listAccounts } from "@/lib/service/accounts";
 import { getEventStats } from "@/lib/service/admin";
 import { requireAccountWithEvent } from "../authGate";
 
@@ -21,11 +20,7 @@ import { requireAccountWithEvent } from "../authGate";
  */
 export default async function AdminMenuPage() {
   const { user, event } = await requireAccountWithEvent();
-  const admin = isAdmin(user);
-  const [stats, accounts] = await Promise.all([
-    getEventStats(event),
-    admin ? listAccounts(user) : Promise.resolve(null),
-  ]);
+  const stats = await getEventStats(event);
 
   return (
     <main className="mx-auto flex w-full max-w-lg flex-col gap-5 px-4 py-6 pb-10">
@@ -109,41 +104,9 @@ export default async function AdminMenuPage() {
         }
       />
 
-      {accounts && (
-        <MenuCard
-          href="/admin/accounts"
-          title="Account"
-          badge="solo admin"
-          what="Gli inviti per far entrare nuovi organizzatori, l'elenco di tutti gli account con il loro evento, il reset della password e la sospensione."
-          when="Quando vuoi invitare qualcuno o qualcuno ha dimenticato la password."
-          preview={
-            <div className="space-y-1.5 text-[0.7rem]">
-              <div className="rounded-lg bg-accent py-1.5 text-center font-semibold text-black">
-                Genera invito
-              </div>
-              {accounts.slice(0, 2).map((account) => (
-                <div
-                  key={account.id}
-                  className="flex items-center justify-between rounded-lg border border-line px-2 py-1"
-                >
-                  <span className="truncate text-ink">{account.username}</span>
-                  <span className="font-mono text-[0.6rem] text-ink-faint">{account.role}</span>
-                </div>
-              ))}
-              {accounts.length > 2 && (
-                <p className="text-center text-[0.6rem] text-ink-faint">
-                  e altri {accounts.length - 2}
-                </p>
-              )}
-            </div>
-          }
-        />
-      )}
-
       <section className="flex items-center justify-between gap-3 border-t border-line px-1 pt-4">
         <p className="text-xs text-ink-faint">
           Accesso come <span className="font-medium text-ink-dim">{user.username}</span>
-          <span className="font-mono"> · {user.role}</span>
         </p>
         <form method="POST" action="/api/admin/logout">
           <button type="submit" className="text-xs text-ink-dim underline underline-offset-2">

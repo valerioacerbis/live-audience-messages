@@ -33,8 +33,10 @@ export const serverConfig = {
     /** Salt per l'hash degli IP. Mai loggare o salvare l'IP in chiaro. */
     ipHashSalt: process.env.IP_HASH_SALT || "dev-salt-change-me",
     /**
-     * Non e' piu' la password del pannello (ogni account ha la sua): resta
-     * solo come chiave di diagnostica per `/api/health?k=...`.
+     * La password dell'area di gestione account (`/gestione`), e la chiave di
+     * diagnostica di `/api/health?k=...`. Non e' la password di nessun
+     * account. In produzione, sotto i 12 caratteri o col default qui sotto,
+     * `/gestione` resta chiusa (vedi `http/gestione.ts`).
      */
     adminPassword: process.env.ADMIN_PASSWORD || "dev-admin-password",
     /** Corpo della richiesta oltre il quale si rifiuta subito, senza parsing. */
